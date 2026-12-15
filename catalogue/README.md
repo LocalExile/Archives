@@ -45,7 +45,8 @@ stay outside this community format. Official and manually selected repositories 
 - Use GitHub's numeric repository, owner, release and ZIP asset IDs. Record the owner/name
   separately for display. Normalize SHA-256 to 64 lowercase hex characters without a prefix.
   Never take identity or trust from author-supplied manifest fields.
-- Include the highest eligible stable three-part version per (repository ID, mod ID).
+- Include the highest eligible stable three-part version per (repository ID, mod ID)
+  (discovery checks up to the three newest stable releases per mod).
   Different publishers can use the same ID. A single repository has one root mod or
   multiple collection entries with distinct IDs. One repository ID maps to one owner,
   layout and case-insensitive name, and vice versa for repository names.

@@ -20,7 +20,8 @@ runs anything from a discovered repository, and it never publishes.
 4. **Assemble** the snapshot sorted by repository ID and mod ID, apply `policy.json`, validate
    the result with `validate.py`, and compare it with the previous snapshot.
 5. **Write** `catalogue.json` (last), `state.json`, `report.json` and `report.md`. Each file is
-   replaced atomically. A failed run writes only `last-failure.md`.
+   replaced atomically. A failed run writes only `last-failure.md` (and `last-failure.json` when
+   the loss guard tripped, carrying the full diagnostic report of proposed removals).
 
 | Situation | Result |
 |---|---|
@@ -40,8 +41,9 @@ runs anything from a discovered repository, and it never publishes.
 
 Unchanged releases are recognised by tag commit, release, asset and digest and are not
 downloaded again, so a steady-state run costs a handful of requests per repository.
-`state.json` holds that memory. It is used only when it matches the SHA-256 of the
-`catalogue.json` beside it; otherwise it is ignored and everything is checked in full.
+`state.json` holds that memory. It is used only when its `rulesVersion` matches the current
+code and its digest matches the SHA-256 of the `catalogue.json` beside it; otherwise it is
+ignored and everything is checked in full.
 
 ## Commands
 
@@ -112,9 +114,10 @@ without it everything is simply revalidated in full.
 - Scheduled runs do nothing until the repository variable `CATALOGUE_DISCOVERY_ENABLED` is
   `true`. Manual runs default to a dry run.
 - Permissions are `contents: read` and `actions: read`. There is no publishing step. The
-  snapshot is stored as the `catalogue-snapshot` artifact, and the next run reads the newest
-  one recorded on the default branch as its previous snapshot. If that artifact exists but
-  cannot be downloaded, the run fails instead of continuing from an older one.
+  snapshot is stored as the `catalogue-snapshot` artifact, and the next run paginates all
+  matching artifacts to find the newest trusted one recorded on the default branch as its
+  previous snapshot. If that artifact exists but cannot be downloaded, the run fails instead of
+  continuing from an older one.
 - **First enable**: start the workflow by hand with *bootstrap* on and *dry run* off, read
   the summary, and only then set `CATALOGUE_DISCOVERY_ENABLED`. Until a snapshot exists,
   scheduled runs fail with "no previous snapshot". Snapshots expire after 90 days, so repeat
@@ -122,7 +125,8 @@ without it everything is simply revalidated in full.
 - GitHub pauses schedules in repositories with no activity for 60 days and can delay them
   under load. A failed run notifies the person who last edited the schedule.
 - The workflow token allows 1000 requests an hour. The run stops asking at 900 and keeps the
-  remaining listings as they were. Listed repositories go before unlisted ones, and within
+  remaining listings as they were. The topic search may use at most a third of that, so it cannot
+  starve the rechecks. Listed repositories go before unlisted ones, and within
   each group, as inside a collection, the least recently checked goes first. One repository
   may use at most a quarter of the budget per run. A short budget therefore still reaches
   every listing in turn, and unlisted repositories cannot crowd out listed ones.
@@ -134,7 +138,6 @@ without it everything is simply revalidated in full.
   mass removal.
 - Many unlisted repositories that are expensive to check can delay *new* listings. Exclude
   them by repository ID; excluded repositories cost no requests.
-  The topic search may use at most a third of that, so it cannot starve the rechecks.
 
 ## Limits worth knowing
 

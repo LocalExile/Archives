@@ -11,7 +11,8 @@ pass to the catalogue that Waypoint and the Archives website read.
 
 The catalogue only covers **server-side** mods for now. A mod whose `mod.json` has a
 `nativeClient` section is not listed. Neither is a release ZIP that contains a `client/`
-folder, a `*.client.dll` file, an executable or a DLL that is not a pure .NET assembly.
+folder, a `*.client.dll` file, native binaries (`.exe`, `.so`, `.dylib`, `.sys`) or a `.dll`
+that is not a pure IL-only .NET assembly.
 
 Being listed is not a review or endorsement. Players see your GitHub account as the publisher.
 
@@ -45,18 +46,18 @@ Names are case-sensitive on GitHub: use exactly `mod.json`, `mods.json` and `Ser
 `.csproj` file in the mod folder or its `Server/` folder makes it a compiled mod, even when
 `.cs` files sit beside it, so remove stray project files from a script mod.
 
-`mod.json` must be plain JSON (no comments or trailing commas) with at least:
+`mod.json` must be plain JSON (no comments or trailing commas, at most 128 KiB) with at least:
 
 | Field | Meaning |
 |---|---|
 | `id` | 1 to 128 lowercase letters, digits, `.`, `_` or `-`, starting with a letter or digit. No `..`, no trailing `.`, and not a Windows device name such as `con` or `nul`. Never change it after release. |
 | `name`, `author` | Shown to players. `author` is a credit; the publisher is always your GitHub account. |
-| `version` | Three numbers, such as `1.2.0`. |
+| `version` | Three numbers with no leading zeros, such as `1.2.0`. |
 | `compatibleClientVersions` | The LocalExile releases you tested, such as `["0.8.0-beta"]`. |
 
 Optional: `description`, `kind` (`feature` or `script`), `depends`, `leagues` (`all` or `listed`),
-and `assembly` when a compiled mod's DLL is not named `<id>.dll`. Write each field name once,
-spelled exactly as shown here.
+`enabled` (`true` or `false`), `preload` (`true` or `false`), and `assembly` when a compiled mod's
+DLL is not named `<id>.dll`. Write each field name once, spelled exactly as shown here.
 
 ## 2. Publish a release
 
@@ -66,9 +67,12 @@ spelled exactly as shown here.
    has one, and leave it out if it does not.
    - **Script mod**: put the `.cs` files at the top of the ZIP beside `mod.json`, moved out
      of `Server/`. No `.dll` or `.csproj`.
-   - **Compiled mod**: put the built DLL at the top of the ZIP. It must be named exactly
-     `<id>.dll` (or the `assembly` name from `mod.json`), capitals included, and be a .NET
-     assembly.
+   - **Compiled mod**: put the built DLL at the top of the ZIP (leave out `.cs` source files
+     unless you want the server to compile them alongside the DLL). The DLL must be named
+     exactly `<id>.dll` (or the `assembly` name from `mod.json`), capitals included, and be an
+     IL-only .NET assembly. For example, if your project is `Winter.csproj`, either set
+     `<AssemblyName>winter</AssemblyName>` so it builds `winter.dll`, or add
+     `"assembly": "Winter.dll"` to `mod.json`.
 
    ```text
    orchard-1.2.0.zip          winter-2.0.0.zip
@@ -76,8 +80,11 @@ spelled exactly as shown here.
      Orchard.cs                 winter.dll
    ```
 
-   Keep it within 64 MiB, both zipped and unpacked, and 2000 entries (folders count). An
-   ordinary ZIP from Windows, 7-Zip, `zip` or `Compress-Archive` is fine.
+   Keep it within 64 MiB, both zipped and unpacked, 2000 entries (folders count), paths within
+   240 characters and 32 folders deep, and Windows-safe names (forward slashes, no reserved
+   names such as `con` or `nul`, and no `< > : " | ? *`). Use 7-Zip, `zip`, Windows File
+   Explorer or PowerShell 7 (`pwsh`) `Compress-Archive`; Windows PowerShell 5.1's
+   `Compress-Archive` writes backslashes (`\`) for subfolders, which discovery rejects.
 3. Create a GitHub release with the tag `<id>-v<version>`, for example `orchard-v1.2.0`,
    on that commit. Attach the ZIP. Publish it as a normal release, not a draft or pre-release.
 
@@ -104,10 +111,11 @@ The check uses the same rules as discovery and names the first problem it finds 
 release, so fix that and run the check again. It only reads; it never changes your
 repository. `[ok]` lines are fine. `[skipped]` and `[todo]` lines need attention.
 
-Without a GitHub token it can make about 60 requests an hour, enough for a small repository.
-For a large collection, create a token under GitHub **Settings > Developer settings >
-Personal access tokens** (it needs no permissions) and set it in the terminal first:
-`$env:GITHUB_TOKEN = "<token>"` in PowerShell, or `export GITHUB_TOKEN=<token>` elsewhere.
+Without a GitHub token it can make about 60 requests an hour (capped at 200 per check), enough
+for a small repository. For a large collection, create a token under GitHub **Settings > Developer
+settings > Personal access tokens** (it needs no permissions) and set it in the terminal first:
+`$env:GITHUB_TOKEN = "<token>"` in PowerShell, or `export GITHUB_TOKEN=<token>` elsewhere. With a
+token, `check` allows up to 4,000 requests by default (raise with `--max-requests` if needed).
 
 ## 4. Opt in
 
@@ -120,7 +128,8 @@ Open your repository on GitHub, click the gear beside **About**, add the topic
   the highest valid stable version. Only the three newest releases of a mod are examined: if
   the newest has a problem, the next valid one of those stays listed. Do not replace the ZIP
   or move the tag of an existing release; publish a new version.
-- **Opt out**: remove the topic. The listing disappears at the next scan. Copies that players
+- **Opt out**: remove the topic. The listing disappears at the next scan that reaches your
+  repository. Copies that players
   already installed stay on their machines. Archiving the repository also removes the listing
   at the next scan. Deleting it or making it private removes the listing within two scans.
 - **Remove one mod from a collection**: delete its row from `mods.json`.
