@@ -1,8 +1,8 @@
 # LocalExile community catalogue
 
-This directory defines the v1 file that a future discovery job will publish for Waypoint.
-The examples are offline contract tests. Adding a topic today does not make a mod appear in Browse.
-LocalExile-Mods keeps its existing index and release process.
+This directory defines the v1 community catalogue format and discovery builder (`build.py`)
+published to the orphan `catalogue` branch for Waypoint.
+`examples/` holds offline contract fixtures. LocalExile-Mods keeps its existing index and release process.
 
 ## Publishing a server mod
 
@@ -16,8 +16,9 @@ LocalExile-Mods keeps its existing index and release process.
    The archive root is the installed mod folder with its matching manifest, scripts or compiled
    server assembly, and any required settings and data. Do not wrap it in another directory.
    Supply a SHA-256 via the GitHub asset digest or a matching `<id>-<version>.zip.sha256` companion.
-4. When discovery opens, add the GitHub topic `localexile-mod` to opt the repository in.
-   Removing it requests delisting. Existing installations remain in place.
+4. Add the GitHub topic `localexile-mod` to opt the repository in (discovered by the scheduled
+   `Publish community catalogue` workflow, which publishes validated `catalogue.json` to the `catalogue` branch).
+   Removing the topic requests delisting. Existing installations remain in place.
 
 A collection releases each mod separately. A development branch, draft, prerelease, missing
 package or missing digest does not provide a new catalogue version. ClientExtender payloads
