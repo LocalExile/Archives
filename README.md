@@ -4,16 +4,17 @@
 historical timelines, guides, Item Inspector and Stat Explorer.
 
 This repository starts with the **community server mod catalogue v1**. It contains the
-[format and author guide](catalogue/README.md), [schema](catalogue/catalogue.schema.json),
-[example snapshot](catalogue/examples/catalogue.json) and offline checks.
+[format](catalogue/README.md), [author guide](catalogue/AUTHORS.md),
+[schema](catalogue/catalogue.schema.json), [example snapshot](catalogue/examples/catalogue.json),
+the [discovery job](catalogue/MAINTAINERS.md) that generates snapshots, and offline checks.
 The existing website runs separately. This repository has no live feed or deployment.
 
 ## Where mods come from
 
 [LocalExile-Mods](https://github.com/LocalExile/LocalExile-Mods) remains the official
-collection. Independent authors keep their own repositories and releases. The proposed
-`localexile-mod` topic will let them request discovery once indexing opens.
-Today the examples are for testing only.
+collection. Independent authors keep their own repositories and releases. The
+`localexile-mod` topic will let them request discovery once indexing opens. Until then
+authors can already check a repository with the same rules.
 
 [Waypoint](https://github.com/LocalExile/Waypoint) and Archives will read the same snapshot
 so players can compare authors, releases, requirements and documentation before choosing a mod.

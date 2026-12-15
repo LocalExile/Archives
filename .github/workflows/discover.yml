@@ -1,0 +1,115 @@
+name: Community discovery
+# Reads public GitHub metadata and release ZIPs as data. Nothing from a discovered repository is
+# executed, and this workflow publishes nothing: the snapshot is kept as a build artifact only.
+on:
+  schedule:
+    - cron: '17 * * * *'  # hourly, off the busy top of the hour; inert until the variable below is set
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Dry run (report only, do not record a new snapshot)
+        type: boolean
+        default: true
+      bootstrap:
+        description: Start a new catalogue when no earlier snapshot exists
+        type: boolean
+        default: false
+      allow_drop:
+        description: Accept an unusually large loss of listings (after reading the report)
+        type: boolean
+        default: false
+permissions: {}
+concurrency:
+  group: community-discovery
+  cancel-in-progress: false
+jobs:
+  discover:
+    # Scheduled runs stay off until a maintainer sets the repository variable CATALOGUE_DISCOVERY_ENABLED to true.
+    if: github.event_name == 'workflow_dispatch' || vars.CATALOGUE_DISCOVERY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read  # download the previous run's snapshot artifact
+    env:
+      DRY_RUN: ${{ inputs.dry_run }}
+      BOOTSTRAP: ${{ inputs.bootstrap }}
+      ALLOW_DROP: ${{ inputs.allow_drop }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r catalogue/requirements.txt
+      - name: Fetch the last good snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Asked from the API because scheduled runs do not carry the repository in their event.
+          BRANCH=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+          export BRANCH
+          # Newest snapshot artifacts first across all pages, however many other runs came after them.
+          runs=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?name=catalogue-snapshot&per_page=100" \
+            | python -c '
+          import json, os, sys
+          branch = os.environ["BRANCH"]
+          items = [a for page in json.load(sys.stdin) for a in page.get("artifacts", [])
+                   if not a.get("expired") and (a.get("workflow_run") or {}).get("head_branch") == branch]
+          items.sort(key=lambda a: a.get("created_at", ""), reverse=True)
+          seen = set()
+          for a in items:
+              run_id = a["workflow_run"]["id"]
+              if run_id not in seen:
+                  seen.add(run_id)
+                  print(run_id)
+          ')
+          for run in $runs; do
+            # Only a successful run of this workflow, in this repository, on the default branch counts.
+            trusted=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+              --jq 'select(.conclusion == "success" and .path == ".github/workflows/discover.yml"
+                           and (.event == "schedule" or .event == "workflow_dispatch")
+                           and .head_branch == env.BRANCH
+                           and .head_repository.full_name == env.GITHUB_REPOSITORY) | .id')
+            if [ -n "$trusted" ]; then
+              # The newest snapshot must be used. If it cannot be downloaded the job fails here
+              # rather than quietly continuing from an older one.
+              gh run download "$run" --repo "$GITHUB_REPOSITORY" --name catalogue-snapshot --dir previous
+              echo "Previous snapshot: run $run" >> "$GITHUB_STEP_SUMMARY"
+              break
+            fi
+          done
+      - name: Discover
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          args=(--out output)
+          if [ -d previous ]; then args+=(--previous previous); fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          if [ "$BOOTSTRAP" = "true" ]; then args+=(--bootstrap); fi
+          if [ "$ALLOW_DROP" = "true" ]; then args+=(--allow-drop); fi
+          python catalogue/discover.py run "${args[@]}" > /dev/null
+      - name: Validate the generated catalogue
+        run: python catalogue/validate.py output/*catalogue.json
+      - name: Summary
+        if: always()
+        run: cat output/dry-run-report.md output/dry-run-last-failure.md output/report.md output/last-failure.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - name: Keep the snapshot
+        if: success() && env.DRY_RUN != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catalogue-snapshot
+          path: output/
+          retention-days: 90
+          if-no-files-found: error
+      - name: Keep the diagnostic report
+        if: always() && (failure() || env.DRY_RUN == 'true')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catalogue-diagnostics
+          path: output/
+          retention-days: 14
+          if-no-files-found: ignore
