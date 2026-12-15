@@ -1,4 +1,5 @@
 """Offline validation of a complete community catalogue, including cross-entry rules."""
+import argparse
 import json
 import sys
 from datetime import datetime
@@ -88,9 +89,16 @@ def read_catalogue(text):
     return data
 
 
-if __name__ == "__main__":
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("catalogue", type=Path, help="Catalogue JSON file")
+    args = parser.parse_args(argv)
     try:
-        snapshot = read_catalogue(Path(sys.argv[1]).read_text("utf-8"))
-    except (ValueError, OSError, IndexError, RecursionError) as error:
+        snapshot = read_catalogue(args.catalogue.read_text("utf-8"))
+    except (ValueError, OSError) as error:
         sys.exit(f"Invalid catalogue: {error}")
     print(f"Valid v1 catalogue, {len(snapshot['mods'])} listings")
+
+
+if __name__ == "__main__":
+    main()

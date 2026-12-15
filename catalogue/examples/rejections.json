@@ -46,5 +46,10 @@
   {"root":false,"field":"author","value":"Alice\u0000Bob"},
   {"root":false,"field":"kind","value":"league"},
   {"root":false,"field":"id","value":"mod-state.txt"},
-  {"root":false,"field":"id","value":"a..b"}
+  {"root":false,"field":"id","value":"a..b"},
+  {"root":false,"field":"path","value":"mods/orchard"},
+  {"root":false,"field":"repository","value":"localexile/localexile-mods"},
+  {"root":false,"field":"repositoryId","value":101.0},
+  {"root":false,"field":"sha256","value":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+  {"root":false,"field":"author","value":"Alice\u0085Bob"}
 ]

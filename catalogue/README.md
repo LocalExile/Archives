@@ -79,8 +79,8 @@ intentionally share a runtime ID. Winter deliberately targets an older LocalExil
 
 Keep `examples/catalogue.json` and `examples/rejections.json` synchronized with the copies
 under Waypoint's `tests/Waypoint.Tests/Catalogue/`. Each rejection replaces one field on
-the snapshot or its first mod. Compare both copies (line endings ignored) with
-`python check_waypoint.py <Waypoint-checkout>` and run both suites when changing v1.
+the snapshot or its first mod. From the `catalogue/` directory, compare both copies
+(line endings ignored) with `python check_waypoint.py <Waypoint-checkout>` and run both suites when changing v1.
 The schema covers structure. The validator also checks the JSON encoding, integer tokens,
 actual calendar dates, publisher consistency, reserved official name and cross-field rules.
 Identity checks only establish internal consistency. A future producer must verify the real

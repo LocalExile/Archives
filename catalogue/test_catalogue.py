@@ -1,7 +1,12 @@
+import contextlib
+import io
 import json
+import tempfile
 import unittest
 from pathlib import Path
 
+import check_waypoint
+import validate
 from validate import read_catalogue
 
 EXAMPLES = Path(__file__).parent / "examples"
@@ -109,3 +114,51 @@ class CatalogueTests(unittest.TestCase):
         raw = (EXAMPLES / "catalogue.json").read_text("utf-8")
         with self.assertRaises(ValueError):
             read_catalogue('{"extra":' + "[" * 10000 + "]" * 10000 + "," + raw[1:])
+
+    def test_isolated_identity_label_and_cli_rules(self):
+        # Same repository name (case-insensitive) under a different repositoryId with the same owner.
+        case = load("catalogue.json")
+        case["mods"][0].update(repository="sample-team/seasons", repositoryId=999, ownerId=52,
+                               layout="collection", id="other", releaseId=901, assetId=902)
+        with self.assertRaises(ValueError):
+            read_catalogue(json.dumps(case))
+
+        # Same owner login with a different ownerId across distinct repositories.
+        case = load("catalogue.json")
+        case["mods"][0].update(repository="Sample-Team/Other", repositoryId=999, ownerId=99,
+                               layout="single", id="other", releaseId=901, assetId=902)
+        with self.assertRaises(ValueError):
+            read_catalogue(json.dumps(case))
+
+        # Two listings with distinct IDs on the same single-layout repository.
+        case = load("catalogue.json")
+        extra = dict(case["mods"][0], id="orchard2", releaseId=901, assetId=902)
+        case["mods"].append(extra)
+        with self.assertRaises(ValueError):
+            read_catalogue(json.dumps(case))
+
+        # Label length boundary (256 accepted, 257 rejected) and sha256 trailing newline.
+        case = load("catalogue.json")
+        case["mods"][0]["name"] = "A" * 256
+        self.assertEqual(len(read_catalogue(json.dumps(case))["mods"]), 3)
+        case["mods"][0]["name"] = "A" * 257
+        with self.assertRaises(ValueError):
+            read_catalogue(json.dumps(case))
+        case = load("catalogue.json")
+        case["mods"][0]["sha256"] += "\n"
+        with self.assertRaises(ValueError):
+            read_catalogue(json.dumps(case))
+
+        # CLI argument errors and non-UTF-8 fixture handling exit cleanly without tracebacks.
+        for bad_args in ([], ["a.json", "b.json"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                validate.main(bad_args)
+            self.assertEqual(cm.exception.code, 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            fixtures = Path(tmp) / "tests" / "Waypoint.Tests" / "Catalogue"
+            fixtures.mkdir(parents=True)
+            (fixtures / "catalogue.json").write_bytes(b"\xff\xfe")
+            (fixtures / "rejections.json").write_bytes((EXAMPLES / "rejections.json").read_bytes())
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                check_waypoint.main([tmp])
+            self.assertEqual(cm.exception.code, 2)
