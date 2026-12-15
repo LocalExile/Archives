@@ -1301,6 +1301,27 @@ class HardeningTests(unittest.TestCase):
                 self.assertRaises(TimeoutError):
             github.transport("https://api.github.com/slow", {}, 1000, timeout=30, deadline=5)
         self.assertEqual(timeouts, [4.5])
+        # Real http.client.HTTPResponse over a local socket pair closes on the final Content-Length byte
+        # without raising OSError on a subsequent settimeout() call.
+        import http.client
+        import socket
+        client_sock, server_sock = socket.socketpair()
+        try:
+            server_sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc")
+            server_sock.shutdown(socket.SHUT_WR)
+            resp = http.client.HTTPResponse(client_sock)
+            resp.begin()
+            with mock.patch.object(github._OPENER, "open", return_value=resp):
+                status, _, body = github.transport("https://api.github.com/ok", {}, 1000)
+            self.assertEqual((status, body), (200, b"abc"))
+        finally:
+            client_sock.close()
+            server_sock.close()
+        # A transport-level ValueError from urllib parsing a malformed Location header becomes Unavailable.
+        world = World()
+        world.broken["/bad-url"] = ValueError("Invalid IPv6 URL")
+        with self.assertRaisesRegex(github.Unavailable, "unexpected redirect"):
+            world.client().get("/bad-url")
 
     def test_layout_switch_during_partial_scan_never_forges_layout(self):
         world = example_world()

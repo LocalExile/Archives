@@ -50,14 +50,16 @@ def transport(url, headers, limit, timeout=30, deadline=180):
         head = {key.lower(): value for key, value in response.headers.items()}
         want = limit + 1 if status == 200 else 65536
         reader = getattr(response, "read1", None) or response.read
-        raw = getattr(response, "fp", None)
-        sock = getattr(getattr(raw, "raw", raw), "_sock", None)
         chunks, size = [], 0
         while size < want:
+            if getattr(response, "isclosed", lambda: False)():
+                break
             left = end - time.monotonic()
             if left <= 0:
                 raise TimeoutError("response took too long")
-            if sock is not None:
+            raw = getattr(response, "fp", None)
+            sock = getattr(getattr(raw, "raw", raw), "_sock", None)
+            if sock is not None and getattr(sock, "fileno", lambda: 0)() != -1:
                 sock.settimeout(min(timeout, left))
             chunk = reader(min(65536, want - size))
             if time.monotonic() > end:
@@ -106,6 +108,8 @@ class GitHub:
                 headers["Authorization"] = "Bearer " + self.token  # never sent to asset hosts
             try:
                 status, head, body = self.transport(url, headers, limit)
+            except ValueError as error:
+                raise Unavailable("unexpected redirect") from error
             except (OSError, http.client.HTTPException) as error:
                 problem = f"network error: {type(error).__name__}"
                 if attempt < 3:
@@ -138,9 +142,10 @@ class GitHub:
                     raise Unavailable(f"HTTP {status}")
                 if wait > self.max_wait or self.waited + wait > self.max_wait * 3:
                     self._stop("GitHub rate limit reached")
-                self.waited += wait
-                self.sleep(wait)
                 problem = "rate limited"
+                if attempt < 3:
+                    self.waited += wait
+                    self.sleep(wait)
                 continue
             if status >= 500:
                 problem = f"HTTP {status}"
