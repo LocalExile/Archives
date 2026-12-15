@@ -88,6 +88,9 @@ DLL is not named `<id>.dll`. Write each field name once, spelled exactly as show
 3. Create a GitHub release with the tag `<id>-v<version>`, for example `orchard-v1.2.0`,
    on that commit. Attach the ZIP. Publish it as a normal release, not a draft or pre-release.
 
+Discovery also copies the release's publication time, ZIP size, ZIP download count and up to
+4,096 characters of release notes as optional display metadata.
+
 GitHub records a SHA-256 for the ZIP automatically. If the check below says none was found,
 attach a second file named `<id>-<version>.zip.sha256` that contains the hash. The local
 check in step 3 prints that hash for you to paste in.

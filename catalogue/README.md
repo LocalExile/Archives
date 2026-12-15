@@ -46,8 +46,9 @@ stay outside this community format. Official and manually selected repositories 
   separately for display. Normalize SHA-256 to 64 lowercase hex characters without a prefix.
   Never take identity or trust from author-supplied manifest fields. Listings may also carry
   optional informational release metadata: `publishedUtc` (UTC ISO-8601 whole seconds),
-  `zipBytes` (verified ZIP byte size, `1..67108864`), `downloadCount` (non-negative 64-bit
-  integer) and `notes` (release notes text, at most 4,096 characters).
+  `zipBytes` (verified ZIP byte size, `1..67108864`), `downloadCount` (download count of the
+  listed release ZIP asset, non-negative 64-bit integer) and `notes` (release notes text, at
+  most 4,096 characters).
 - Include the highest eligible stable three-part version per (repository ID, mod ID)
   (discovery checks up to the three newest stable releases per mod).
   Different publishers can use the same ID. A single repository has one root mod or
