@@ -43,5 +43,8 @@
   {"root":false,"field":"name","value":"\t"},
   {"root":false,"field":"version","value":"1.0.0\n"},
   {"root":false,"field":"name","value":"\u001c"},
-  {"root":false,"field":"author","value":"Alice\u0000Bob"}
+  {"root":false,"field":"author","value":"Alice\u0000Bob"},
+  {"root":false,"field":"kind","value":"league"},
+  {"root":false,"field":"id","value":"mod-state.txt"},
+  {"root":false,"field":"id","value":"a..b"}
 ]

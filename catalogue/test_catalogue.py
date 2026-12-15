@@ -92,4 +92,5 @@ class CatalogueTests(unittest.TestCase):
     def test_unknown_additive_fields_are_ignored(self):
         data = load("catalogue.json")
         data["mods"][0]["categories"] = ["Gameplay"]
+        data["mods"][0]["id"] = "a.b"
         self.assertEqual(len(read_catalogue(json.dumps(data))["mods"]), 3)

@@ -33,7 +33,8 @@ stay outside this community format. Official and manually selected repositories 
   Check the tagged manifest and package for client components even when the index
   has no native summary. An omitted summary does not establish a server-only package.
 - Copy the manifest's ID, name, credited author, description, version, kind, dependencies,
-  league scope and compatibility. Normalize absent description to empty text, kind to
+  league scope (`all` or `listed`; optional `only` and `conflicts` limits remain in the tagged manifest)
+  and compatibility. Normalize absent description to empty text, kind to
   `feature`, dependencies to an empty list and league scope to `all`. Require a name and author without control characters.
   Determine script/project and settings from the tagged layout (server project at the mod root or under Server/, or loose scripts,
   settings.json present or absent). Verify the installed package agrees before installation.
@@ -47,10 +48,11 @@ stay outside this community format. Official and manually selected repositories 
   Within one snapshot a case-insensitive owner login maps to one owner ID and vice versa.
   Release and asset IDs are each unique across listings. Preserve positive signed 64-bit
   integers exactly, including in web clients. Use a lossless decoder before converting to text.
-- Use feature, script or league for kind. Type describes packaging independently.
+- Use feature or script for kind. Type describes packaging independently.
   Reject duplicate dependencies, exact self-dependencies and duplicate compatibility entries.
   Dependency IDs are case-sensitive and do not select a publisher. Mod IDs must also work
-  as Windows folder names (no trailing period or reserved device basename).
+  as Windows folder names and Git release tags (no trailing period, consecutive periods `..`,
+  reserved Windows device basename or reserved `mod-state.txt`).
 - Derive folder, tag and filename from layout, ID and version. Do not accept paths,
   arbitrary download URLs, official status or native metadata from the community feed.
   A digest describes file integrity. It does not certify the publisher or code.
