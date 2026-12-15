@@ -29,7 +29,7 @@ Use fictional metadata for examples. Include only work you have permission to di
 Record the source, license, attribution and permission for any proposed third-party material.
 Keep player data, credentials, local configurations, operational records, database dumps,
 game files and unreviewed extracts out of commits, issues and test output.
-Report suspected sensitive content privately to maintainers.
+Follow the [security policy](SECURITY.md) to report vulnerabilities or exposed data privately.
 
 Do not submit mod binaries or listings here. Keep releases in their source repositories.
 Catalogue tests must stay offline and must never execute a mod.

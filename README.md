@@ -27,3 +27,10 @@ versioned feed. Search, author pages, getting started guides and opening a listi
 Waypoint follow. Collections and custom league experiences are longer-term ideas.
 
 See [Contributing](CONTRIBUTING.md) for local tests and the content policy.
+For security concerns, follow the [private reporting instructions](SECURITY.md).
+
+## License
+
+The original Archives software, documentation, catalogue schema and examples are
+available under the [MIT License](LICENSE). Independently published mods and
+third-party content retain their own licenses.
