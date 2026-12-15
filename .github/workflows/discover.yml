@@ -49,14 +49,17 @@ jobs:
           BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          # Only snapshots recorded by this workflow on the default branch of this repository count.
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/discover.yml/runs?branch=$BRANCH&status=success&per_page=50" \
-            --jq '.workflow_runs[] | select((.event == "schedule" or .event == "workflow_dispatch") and .head_repository.full_name == env.GITHUB_REPOSITORY) | .id')
+          # Newest snapshot artifacts first, however many dry runs came after them.
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=catalogue-snapshot&per_page=20" \
+            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == env.BRANCH)]
+                  | sort_by(.created_at) | reverse | .[].workflow_run.id')
           for run in $runs; do
-            # Dry runs succeed without recording a snapshot, so skip runs that have none.
-            kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" \
-              --jq '[.artifacts[] | select(.name == "catalogue-snapshot" and .expired == false)] | length')
-            if [ "$kept" != "0" ]; then
+            # Only a successful run of this workflow, in this repository, on the default branch counts.
+            trusted=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+              --jq 'select(.conclusion == "success" and .path == ".github/workflows/discover.yml"
+                           and (.event == "schedule" or .event == "workflow_dispatch")
+                           and .head_repository.full_name == env.GITHUB_REPOSITORY) | .id')
+            if [ -n "$trusted" ]; then
               # The newest snapshot must be used. If it cannot be downloaded the job fails here
               # rather than quietly continuing from an older one.
               gh run download "$run" --repo "$GITHUB_REPOSITORY" --name catalogue-snapshot --dir previous
@@ -79,7 +82,7 @@ jobs:
         run: python catalogue/validate.py output/*catalogue.json
       - name: Summary
         if: always()
-        run: cat output/dry-run-report.md output/report.md output/last-failure.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        run: cat output/dry-run-report.md output/dry-run-last-failure.md output/report.md output/last-failure.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
       - name: Keep the snapshot
         if: success() && env.DRY_RUN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
