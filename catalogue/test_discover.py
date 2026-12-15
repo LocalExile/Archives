@@ -1259,6 +1259,42 @@ class HardeningTests(unittest.TestCase):
         with self.assertRaisesRegex(mods.Reject, "exactly once"):
             mods.check_index(dup_case, "orchard", "1.0.0", meta)
 
+    def test_http_deadline_redirects_429_and_error_responses(self):
+        import urllib.error
+        # Malformed redirect URLs / ports become Unavailable instead of leaking ValueError.
+        world = World()
+        client = world.client()
+        for bad_loc in ("https://api.github.com:notaport/x", "https://[bad/x"):
+            world.broken["/bad-redir"] = reply(b"", 302, location=bad_loc)
+            with self.subTest(bad_loc=bad_loc), self.assertRaisesRegex(github.Unavailable, "unexpected redirect"):
+                client.get("/bad-redir")
+        # Headerless HTTP 429 is treated as throttling (not misreported as HTTP 403).
+        world = World()
+        world.broken["/throttled"] = [reply(b"slow down", 429), reply({"ok": 1})]
+        self.assertEqual(world.client().json("/throttled"), {"ok": 1})
+        self.assertEqual(world.sleeps, [60])
+        # transport() returns HTTPError status cleanly (e.g. 404 -> NotFound, not retried OSError).
+        err = urllib.error.HTTPError("https://api.github.com/missing", 404, "Not Found", {}, io.BytesIO(b"nope"))
+        with mock.patch.object(github._OPENER, "open", side_effect=err):
+            status, _, body = github.transport("https://api.github.com/missing", {}, 1000)
+        self.assertEqual((status, body), (404, b"nope"))
+        # transport() enforces the monotonic deadline across slow streaming reads and adjusts socket timeout.
+        timeouts = []
+        class FakeSock:
+            def settimeout(self, value): timeouts.append(value)
+        class SlowResponse:
+            status, headers = 200, {}
+            fp = type("FP", (), {"raw": type("Raw", (), {"_sock": FakeSock()})()})()
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def read1(self, n): return b"x"
+        ticks = iter([100.0, 100.5, 106.0])
+        with mock.patch.object(github._OPENER, "open", return_value=SlowResponse()), \
+                mock.patch.object(github.time, "monotonic", side_effect=lambda: next(ticks)), \
+                self.assertRaises(TimeoutError):
+            github.transport("https://api.github.com/slow", {}, 1000, timeout=30, deadline=5)
+        self.assertEqual(timeouts, [4.5])
+
 
 if __name__ == "__main__":
     unittest.main()
