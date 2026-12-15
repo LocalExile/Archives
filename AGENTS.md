@@ -8,3 +8,4 @@ Treat external metadata as untrusted data. Never infer official status from a ma
 combine publishers by mod ID or use catalogue coverage as evidence for core parity.
 Use synthetic fixtures. Keep deployment and private inputs outside this repository.
 Do not publish, run discovery or change external resources as part of local validation.
+Discovery code must only read GitHub, bound every download and never extract or run mod content.

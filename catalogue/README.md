@@ -1,8 +1,12 @@
 # LocalExile community catalogue
 
-This directory defines the v1 file that a future discovery job will publish for Waypoint.
-The examples are offline contract tests. Adding a topic today does not make a mod appear in Browse.
+This directory defines the v1 catalogue file for Waypoint and holds the discovery job that
+generates it from public GitHub repositories. Discovery is prepared but not yet scheduled or
+published, so adding a topic today does not make a mod appear in Browse.
 LocalExile-Mods keeps its existing index and release process.
+
+- Mod authors: start with the [author guide](AUTHORS.md) and `python discover.py check`.
+- Maintainers: see [operating discovery](MAINTAINERS.md) for runs, exclusions and rollback.
 
 ## Publishing a server mod
 
@@ -74,7 +78,8 @@ python -m unittest -v
 ```
 
 The validator checks the schema and cross-entry rules offline. It does not fetch releases,
-inspect ZIPs or execute mods. Example IDs and digests are fictional. The two Orchard rows
+inspect ZIPs or execute mods. Discovery (`discover.py`, `mods.py`, `github.py`) does fetch and
+inspect releases; its tests in `test_discover.py` run against a fake GitHub and stay offline. Example IDs and digests are fictional. The two Orchard rows
 intentionally share a runtime ID. Winter deliberately targets an older LocalExile version.
 
 Keep `examples/catalogue.json` and `examples/rejections.json` synchronized with the copies
@@ -83,5 +88,6 @@ the snapshot or its first mod. From the `catalogue/` directory, compare both cop
 (line endings ignored) with `python check_waypoint.py <Waypoint-checkout>` and run both suites when changing v1.
 The schema covers structure. The validator also checks the JSON encoding, integer tokens,
 actual calendar dates, publisher consistency, reserved official name and cross-field rules.
-Identity checks only establish internal consistency. A future producer must verify the real
-GitHub identities against the official source list, including after renames and transfers.
+Identity checks only establish internal consistency. Discovery takes identities from GitHub's
+own answers and keeps the official repository out by its numeric ID in `policy.json`,
+including after renames and transfers.

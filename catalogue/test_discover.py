@@ -1,0 +1,678 @@
+"""Offline discovery tests. World is a fake GitHub; no test opens a network connection."""
+import contextlib
+import functools
+import hashlib
+import io
+import json
+import re
+import tempfile
+import unittest
+import zipfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
+
+import discover
+import github
+import mods
+from github import GitHub
+from validate import read_catalogue
+
+EXAMPLES = Path(__file__).parent / "examples"
+NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=timezone.utc)
+TOPIC = discover.TOPIC
+
+
+def load(path):
+    return json.loads((EXAMPLES / path).read_text("utf-8"))
+
+
+def zipped(files):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name if isinstance(name, zipfile.ZipInfo) else zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), data)
+    return buffer.getvalue()
+
+
+def reply(data, status=200, **headers):
+    return status, headers, data if isinstance(data, bytes) else json.dumps(data).encode()
+
+
+def policy(*rules, forks=()):
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "policy.json"
+        path.write_text(json.dumps({"officialRepositoryIds": [1449354012], "allowedForkIds": list(forks),
+                                    "exclude": list(rules)}), "utf-8")
+        return discover.load_policy(path)
+
+
+class World:
+    """A fake GitHub. Call it as a transport: world(url, headers, limit)."""
+
+    def __init__(self):
+        self.repos, self.assets, self.broken, self.calls, self.sleeps = {}, {}, {}, [], []
+        self.headers, self.search_hook, self.counter = [], None, 5000
+
+    def repo(self, repo_id, owner_id, name, **meta):
+        self.repos[repo_id] = {"meta": {
+            "id": repo_id, "full_name": name, "owner": {"id": owner_id, "login": name.split("/")[0]},
+            "private": False, "visibility": "public", "fork": False, "archived": False, "disabled": False,
+            "topics": [TOPIC], "created_at": "2026-01-01T00:00:00Z", **meta},
+            "files": {"": {}}, "tags": {}, "releases": [], "index": []}
+        return self.repos[repo_id]
+
+    def publish(self, repo_id, manifest, folder="", kind="script", settings=False, tree=None, package=None,
+                digest=True, release_id=None, asset_id=None, companion=None, index_row=None, **release):
+        """Commit a mod on the default branch and at its tag, then publish the release."""
+        repo, mod_id, version = self.repos[repo_id], manifest["id"], manifest["version"]
+        text = json.dumps(manifest).encode()
+        source = {"Server/Main.cs": b"// script"} if kind == "script" else {"Server/Mod.csproj": b"<Project/>"}
+        built = {"Main.cs": b"// script"} if kind == "script" else {mod_id + ".dll": b"MZ"}
+        if settings:
+            source["settings.json"] = built["settings.json"] = b"{}"
+        files = {folder + name: data for name, data in {"mod.json": text, **(source if tree is None else tree)}.items()}
+        if folder:
+            row = {**manifest, "path": "mods/" + mod_id, "type": kind, "settings": settings, **(index_row or {})}
+            repo["index"] = [r for r in repo["index"] if r["id"] != mod_id] + [row]
+            files["mods.json"] = json.dumps({"version": 1, "mods": repo["index"]}).encode()
+        tag = f"{mod_id}-v{version}"
+        repo["files"][""].update(files)
+        repo["files"]["refs/tags/" + tag] = dict(repo["files"][""])
+        data = package if isinstance(package, bytes) else zipped({"mod.json": text, **built} if package is None else package)
+        self.counter += 2
+        release_id, asset_id = release_id or self.counter, asset_id or self.counter + 1
+        self.assets[asset_id] = data
+        name = f"{mod_id}-{version}.zip"
+        assets = [{"id": asset_id, "name": name, "state": "uploaded", "size": len(data), "updated_at": "2026-12-01T00:00:00Z",
+                   "digest": "sha256:" + hashlib.sha256(data).hexdigest() if digest is True else digest or None}]
+        if companion is not None:
+            self.assets[asset_id + 100000] = companion
+            assets.append({"id": asset_id + 100000, "name": name + ".sha256", "state": "uploaded", "size": len(companion)})
+        repo["tags"][tag] = f"{release_id:040x}"
+        repo["releases"].insert(0, {"id": release_id, "tag_name": tag, "draft": False, "prerelease": False,
+                                    "assets": assets, **release})
+        return data
+
+    def __call__(self, url, headers, limit):
+        self.calls.append(url)
+        self.headers.append((url, headers))
+        for part, answer in self.broken.items():
+            if part in url:
+                answer = answer.pop(0) if isinstance(answer, list) and answer else answer
+                if isinstance(answer, Exception):
+                    raise answer
+                if answer:
+                    return answer
+        parsed = urlsplit(url)
+        path, query = parsed.path, parse_qs(parsed.query)
+        if parsed.hostname != "api.github.com":
+            return reply(self.assets[int(path.rsplit("/", 1)[1])][:limit + 1])
+        if path == "/search/repositories":
+            start, end = re.search(r"created:(\S+)\.\.(\S+)", query["q"][0]).groups()
+            ids = sorted(i for i, r in self.repos.items() if TOPIC in r["meta"]["topics"] and not r["meta"]["private"]
+                         and start <= r["meta"]["created_at"][:10] <= end)
+            page, size = int(query["page"][0]), int(query["per_page"][0])
+            data = {"total_count": len(ids), "incomplete_results": False,
+                    "items": [{"id": i} for i in ids[(page - 1) * size:page * size]]}
+            return reply(self.search_hook(data) if self.search_hook else data)
+        match = re.fullmatch(r"/repositories/(\d+)", path)
+        if match:
+            repo = self.repos.get(int(match[1]))
+            return reply(repo["meta"]) if repo else reply({"message": "Not Found"}, 404)
+        match = re.fullmatch(r"/repos/([^/]+/[^/]+)(/.*)?", path)
+        repo = next((r for r in self.repos.values() if r["meta"]["full_name"].lower() == match[1].lower()), None)
+        rest = match[2] or ""
+        if repo is None:
+            return reply({"message": "Not Found"}, 404)
+        if not rest:
+            return reply(repo["meta"])
+        if rest == "/releases":
+            page, size = int(query["page"][0]), int(query["per_page"][0])
+            return reply(repo["releases"][(page - 1) * size:page * size])
+        if rest.startswith("/git/ref/tags/"):
+            sha = repo["tags"].get(rest[len("/git/ref/tags/"):])
+            return reply({"object": {"sha": sha}}) if sha else reply({"message": "Not Found"}, 404)
+        if rest.startswith("/releases/assets/"):
+            return reply(b"", 302, location="https://release-assets.githubusercontent.com/a/" + rest.rsplit("/", 1)[1])
+        if rest.startswith("/contents"):
+            tree = repo["files"].get(query.get("ref", [""])[0])
+            target = rest[len("/contents"):].strip("/")
+            if tree is not None and target in tree:
+                return reply(tree[target][:limit + 1])
+            prefix = target + "/" if target else ""
+            names = {name[len(prefix):] for name in (tree or {}) if name.startswith(prefix)}
+            if names:
+                return reply([{"name": n.split("/")[0], "type": "dir" if "/" in n else "file"} for n in sorted(names)])
+            return reply({"message": "Not Found"}, 404)
+        raise AssertionError("unexpected request " + url)
+
+    def client(self, **options):
+        options.setdefault("max_requests", 100000)
+        return GitHub(transport=self, sleep=self.sleeps.append, clock=lambda: 1_000_000, **options)
+
+    def scan(self, previous=None, state=None, rules=None, now=NOW, client=None, **options):
+        options.setdefault("bootstrap", previous is None)
+        return discover.run(client or self.client(), rules or policy(), previous, state, now, **options)
+
+    def downloads(self):
+        return sum("release-assets" in url for url in self.calls)
+
+
+def manifest(mod_id="orchard", version="1.0.0", **extra):
+    return dict(load("single/mod.json"), id=mod_id, version=version, **extra)
+
+
+def example_world():
+    world = World()
+    world.repo(101, 51, "sample-author/Orchard")
+    world.publish(101, load("single/mod.json"), release_id=201, asset_id=301)
+    world.repo(102, 52, "sample-team/Seasons")
+    world.publish(102, load("collection/mods/winter/mod.json"), "mods/winter/", "project", True, release_id=202, asset_id=302)
+    world.publish(102, load("collection/mods/orchard/mod.json"), "mods/orchard/", release_id=203, asset_id=303)
+    return world
+
+
+def found(report, repo, mod=None):
+    return [(e["status"], e["reason"]) for e in report["entries"] if e["repositoryId"] == repo and e["mod"] == mod]
+
+
+def listed(catalogue):
+    return [(row["repositoryId"], row["id"], row["version"]) for row in catalogue["mods"]]
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_examples_become_the_documented_snapshot(self):
+        world = example_world()
+        catalogue, state, report = world.scan()
+        expected = sorted(load("catalogue.json")["mods"], key=lambda row: (row["repositoryId"], row["id"]))
+        for row, wanted in zip(catalogue["mods"], expected, strict=True):
+            self.assertEqual(dict(row, sha256=wanted["sha256"]), wanted)
+            self.assertEqual(list(row), list(wanted))
+            self.assertEqual(row["sha256"], hashlib.sha256(world.assets[row["assetId"]]).hexdigest())
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual(report["counts"]["accepted"], 3)
+        self.assertEqual(state["lastFullSuccessUtc"], "2026-12-15T12:00:00Z")
+        text = discover.dump(catalogue)
+        self.assertEqual(read_catalogue(text)["generatedUtc"], "2026-12-15T12:00:00Z")
+        # The same inputs give the same bytes, and two publishers keep the shared ID apart.
+        self.assertEqual(discover.dump(example_world().scan()[0]), text)
+        self.assertEqual([key for key in listed(catalogue) if key[1] == "orchard"],
+                         [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0")])
+
+    def test_unchanged_releases_are_not_downloaded_again(self):
+        world = example_world()
+        catalogue, state, _ = world.scan()
+        self.assertEqual(world.downloads(), 3)
+        world.repo(103, 53, "bad/Broken")
+        world.publish(103, manifest("broken"), package={"wrong.txt": b""})
+        second, state, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1))
+        self.assertEqual(world.downloads(), 4)
+        self.assertEqual(second["mods"], catalogue["mods"])
+        self.assertEqual(found(report, 103, "broken")[0][0], "skipped")
+        third, _, report = world.scan(second, state, now=NOW + timedelta(hours=2))
+        self.assertEqual(world.downloads(), 4)  # the rejected package is remembered too
+        self.assertEqual(found(report, 103, "broken")[0][0], "skipped")
+        # Moving a tag or replacing the asset forces a full recheck.
+        world.repos[101]["tags"]["orchard-v1.0.0"] = "f" * 40
+        world.scan(third, state, now=NOW + timedelta(hours=3))
+        self.assertEqual(world.downloads(), 5)
+
+    def test_search_pages_shards_and_refuses_partial_answers(self):
+        world = World()
+        for number in range(1500):
+            world.repo(number + 1, 9, f"o/r{number}", created_at=f"2025-{1 + number % 12:02d}-{1 + number % 28:02d}T00:00:00Z")
+        self.assertEqual(discover.search(world.client(), NOW.date()), set(range(1, 1501)))
+        self.assertTrue(any("page=2" in url for url in world.calls))
+        for hook in (lambda data: dict(data, incomplete_results=True),
+                     lambda data: dict(data, items=data["items"][:-1]),
+                     lambda data: dict(data, items=None),
+                     lambda data: dict(data, total_count=5000)):  # one day cannot be split further
+            world.search_hook = hook
+            with self.subTest(hook=hook), self.assertRaises(github.Unavailable):
+                discover.search(world.client(), NOW.date())
+
+    def test_failed_search_never_delists_known_repositories(self):
+        world = example_world()
+        catalogue, state, _ = world.scan()
+        world.broken["/search/"] = reply({"message": "boom"}, 502)
+        world.repo(104, 54, "new/Arrival")
+        world.publish(104, manifest("arrival"))
+        second, _, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1))
+        self.assertEqual(listed(second), listed(catalogue))  # known ones rechecked by ID, the new one waits
+        self.assertEqual((report["status"], report["search"]["complete"]), ("degraded", False))
+        self.assertEqual(report["lastFullSuccessUtc"], "2026-12-15T12:00:00Z")
+        with self.assertRaises(discover.RunFailed):
+            world.scan()  # no earlier snapshot and no search result: nothing trustworthy to publish
+        with self.assertRaises(discover.RunFailed):
+            world.scan(bootstrap=False)
+
+    def test_opt_out_is_immediate_but_outages_and_single_404s_keep_listings(self):
+        world = example_world()
+        world.repo(105, 55, "gone/Away")
+        world.publish(105, manifest("away"))
+        catalogue, state, _ = world.scan()
+        world.repos[101]["meta"]["topics"] = []
+        world.broken["/repositories/102"] = reply({"message": "unavailable"}, 503)
+        del world.repos[105]
+        second, state, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1), allow_drop=True)
+        self.assertEqual(listed(second), [(102, "orchard", "1.0.0"), (102, "winter", "1.0.0"), (105, "away", "1.0.0")])
+        self.assertEqual(found(report, 101)[0][0], "removed")
+        self.assertIn("opted-out", found(report, 101)[0][1])
+        self.assertEqual(found(report, 102, "winter")[0][0], "retained")
+        self.assertEqual(found(report, 105, "away")[0][0], "retained")
+        self.assertEqual(report["status"], "degraded")
+        self.assertEqual(state["repos"]["102"]["lastOkUtc"], "2026-12-15T12:00:00Z")
+        third, state, report = world.scan(second, state, now=NOW + timedelta(hours=2))
+        self.assertEqual(listed(third), listed(second)[:2])
+        self.assertEqual(found(report, 105)[0][0], "removed")
+        # A listing that cannot be confirmed for a week is dropped rather than served stale forever.
+        fourth, _, report = world.scan(third, state, now=NOW + timedelta(days=8), allow_drop=True)
+        self.assertEqual(fourth["mods"], [])
+        self.assertIn("more than 7 days", found(report, 102, "winter")[0][1])
+
+    def test_rate_limits_wait_briefly_then_stop_without_losing_listings(self):
+        world = example_world()
+        catalogue, state, _ = world.scan()
+        limited = reply({"message": "API rate limit exceeded"}, 403, **{"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1000030"})
+        world.broken["/repositories/101"] = [limited]
+        second, _, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1))
+        self.assertEqual((world.sleeps, report["status"]), ([31], "ok"))
+        world.broken["/repositories/101"] = reply({"message": "API rate limit exceeded"}, 429, **{"retry-after": "3600"})
+        client = world.client()
+        third, _, report = world.scan(second, state, now=NOW + timedelta(hours=2), client=client)
+        self.assertEqual(world.sleeps, [31])  # an hour-long wait is refused, not slept
+        self.assertEqual(listed(third), listed(catalogue))
+        self.assertEqual((report["status"], report["counts"]["retained"]), ("degraded", 3))
+        self.assertIn("rate limit", report["stopped"])
+        del world.broken["/repositories/101"]
+        budget = world.client(max_requests=3)
+        fourth, _, report = World.scan(world, second, state, now=NOW + timedelta(hours=2), client=budget)
+        self.assertEqual((budget.requests, listed(fourth)), (3, listed(catalogue)))
+
+    def test_renames_and_transfers_follow_the_numeric_identity(self):
+        world = example_world()
+        catalogue, state, _ = world.scan()
+        world.repos[101]["meta"].update(full_name="sample-author/Grove")
+        world.repos[102]["meta"].update(full_name="new-team/Seasons", owner={"id": 77, "login": "new-team"})
+        second, _, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1))
+        self.assertEqual([(r["repository"], r["repositoryId"], r["ownerId"]) for r in second["mods"]],
+                         [("sample-author/Grove", 101, 51), ("new-team/Seasons", 102, 77), ("new-team/Seasons", 102, 77)])
+        self.assertEqual([c["change"] for c in report["changes"]], ["renamed", "owner-changed", "owner-changed"])
+        self.assertEqual(world.downloads(), 3)
+        # A kept listing may not contradict a fresh one: the old login now belongs to someone else.
+        world.broken["/repositories/101"] = reply({}, 503)
+        world.repo(106, 99, "sample-author/Fresh")
+        world.publish(106, manifest("fresh"))
+        third, _, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1))
+        self.assertNotIn(101, [row["repositoryId"] for row in third["mods"]])
+        self.assertIn("conflicts", found(report, 101, "orchard")[-1][1])
+
+    def test_repository_gate(self):
+        cases = {"fork": {"fork": True}, "archived": {"archived": True}, "private": {"private": True},
+                 "disabled": {"disabled": True}, "opted-out": {"topics": ["other"]}, "invalid": {"full_name": "a/x.git"}}
+        for status, change in cases.items():
+            world = example_world()
+            world.repos[101]["meta"].update(change)
+            world.search_hook = lambda data: dict(data, total_count=2, items=[{"id": 101}, {"id": 102}])
+            catalogue, _, report = world.scan()
+            with self.subTest(status=status):
+                self.assertNotIn(101, [row["repositoryId"] for row in catalogue["mods"]])
+                self.assertTrue(found(report, 101)[0][1].startswith(status))
+        world = example_world()
+        world.repos[101]["meta"]["fork"] = True
+        self.assertIn(101, [row["repositoryId"] for row in world.scan(rules=policy(forks=[101]))[0]["mods"]])
+        # Official status comes from the trusted ID list, and its feed never mixes into this one.
+        world = example_world()
+        world.repo(1449354012, 349515513, "LocalExile/LocalExile-Mods")
+        world.publish(1449354012, manifest("official"), "mods/official/")
+        world.repo(107, 51, "sample-author/Claims")
+        world.publish(107, manifest("claims", official=True, repository="LocalExile/LocalExile-Mods", ownerId=349515513))
+        catalogue, _, report = world.scan()
+        self.assertTrue(found(report, 1449354012)[0][1].startswith("official"))
+        row = next(row for row in catalogue["mods"] if row["id"] == "claims")
+        self.assertEqual((row["repository"], row["ownerId"], "official" in row), ("sample-author/Claims", 51, False))
+
+    def test_one_bad_mod_does_not_remove_its_neighbours(self):
+        good = load("collection/mods/orchard/mod.json")
+        bad = manifest("bad")
+        link = zipfile.ZipInfo("link", (2026, 1, 1, 0, 0, 0))
+        link.external_attr = 0o120777 << 16
+        packed = {"mod.json": json.dumps(bad).encode(), "Main.cs": b""}
+        cases = [
+            ("nativeClient", dict(manifest=dict(bad, nativeClient={"required": True}))),
+            ("nativeClient", dict(manifest=dict(bad, NativeClient=None))),
+            ("nativeClient", dict(index_row={"nativeClient": {}})),
+            ("compatibleClientVersions", dict(manifest={k: v for k, v in bad.items() if k != "compatibleClientVersions"})),
+            ("compatibleClientVersions", dict(manifest=dict(bad, compatibleClientVersions=["current"]))),
+            ("depends", dict(manifest=dict(bad, depends=["bad"]))),
+            ("kind", dict(manifest=dict(bad, kind="league"))),
+            ("name", dict(manifest=dict(bad, name="a\u0007b"))),
+            ("disagrees with mod.json on version", dict(index_row={"version": "9.9.9"})),
+            ("disagrees with mod.json on path", dict(index_row={"path": "mods/other"})),
+            ("no server project", dict(tree={"notes.txt": b""})),
+            ("differs from mod.json at the release tag", dict(package={"mod.json": json.dumps(dict(bad, name="Other")).encode(), "Main.cs": b""})),
+            ("top level of the ZIP", dict(package={"bad/mod.json": packed["mod.json"], "bad/Main.cs": b""})),
+            ("unsafe path", dict(package=dict(packed, **{"../evil.cs": b""}))),
+            ("unsafe path", dict(package=dict(packed, **{"C:/evil.cs": b""}))),
+            ("links are not accepted", dict(package={**packed, link: b"mod.json"})),
+            ("client-side payload", dict(package=dict(packed, **{"Client/ui.txt": b""}))),
+            ("client-side payload", dict(package=dict(packed, **{"bad.Client.dll": b""}))),
+            ("native binaries", dict(package=dict(packed, **{"tools/helper.exe": b""}))),
+            ("no .dll or .csproj", dict(package=dict(packed, **{"bad.dll": b""}))),
+            ("settings.json", dict(package=dict(packed, **{"settings.json": b"{}"}))),
+            ("not a ZIP archive", dict(package=b"not a zip at all, just bytes")),
+            ("does not match its published SHA-256", dict(digest="sha256:" + "0" * 64)),
+            ("no SHA-256", dict(digest=None)),
+            ("disagrees with the digest", dict(companion=b"1" * 64 + b"  bad-1.0.0.zip\n")),
+            ("no published stable release", dict(prerelease=True)),
+            ("no published stable release", dict(draft=True)),
+            ("built bad.dll", dict(kind="project", package=packed)),
+            ("strict JSON", dict(raw=b'{"id": "bad", // comment\n}')),
+        ]
+        for reason, options in cases:
+            world = World()
+            world.repo(102, 52, "sample-team/Seasons")
+            world.publish(102, good, "mods/orchard/")
+            raw = options.pop("raw", None)
+            world.publish(102, options.pop("manifest", bad), "mods/bad/", **options)
+            if raw:
+                world.repos[102]["files"]["refs/tags/bad-v1.0.0"]["mods/bad/mod.json"] = raw
+            catalogue, _, report = world.scan()
+            with self.subTest(reason=reason):
+                self.assertEqual(listed(catalogue), [(102, "orchard", "1.0.0")])
+                self.assertEqual(found(report, 102, "bad")[0][0], "skipped")
+                self.assertIn(reason, found(report, 102, "bad")[0][1])
+        # A broken row in the index is reported and skipped; both layouts at once is ambiguous.
+        world = example_world()
+        index = world.repos[102]["files"][""]
+        index["mods.json"] = json.dumps({"version": 1, "mods": json.loads(index["mods.json"])["mods"] + [{"id": "Bad Id"}, 7]}).encode()
+        world.repos[101]["files"][""]["mods.json"] = index["mods.json"]
+        catalogue, _, report = world.scan()
+        self.assertEqual(listed(catalogue), [(102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+        self.assertIn("both mod.json and mods.json", found(report, 101)[0][1])
+        self.assertEqual(len([e for e in report["entries"] if e["repositoryId"] == 102 and e["status"] == "skipped"]), 2)
+
+    def test_highest_eligible_stable_version_wins(self):
+        world = World()
+        world.repo(101, 51, "sample-author/Orchard")
+        for version in ("1.9.0", "1.10.0", "0.5.0"):
+            world.publish(101, manifest(version=version))
+        world.publish(101, manifest(version="2.0.0"), prerelease=True)
+        world.repos[101]["releases"].append({"id": 1, "tag_name": "other-v9.9.9", "assets": []})
+        world.repos[101]["releases"].append({"id": 2, "tag_name": "orchard-v3.0.0-beta", "assets": []})
+        catalogue, state, _ = world.scan()
+        self.assertEqual(listed(catalogue), [(101, "orchard", "1.10.0")])
+        # A newer release that fails falls back to the best one that passes, without a source build.
+        data = world.publish(101, manifest(version="1.11.0"), digest=None, companion=b"")
+        second, state, report = world.scan(catalogue, state)
+        self.assertEqual(listed(second), [(101, "orchard", "1.10.0")])
+        self.assertEqual([e["status"] for e in report["entries"]], ["accepted", "skipped"])
+        # A sha256sum-style companion file supplies the digest when GitHub recorded none.
+        world.assets[world.repos[101]["releases"][0]["assets"][1]["id"]] = \
+            hashlib.sha256(data).hexdigest().upper().encode() + b"  orchard-1.11.0.zip\n"
+        world.repos[101]["releases"][0]["assets"][1]["updated_at"] = "later"
+        third, _, report = world.scan(second, state)
+        self.assertEqual(listed(third), [(101, "orchard", "1.11.0")])
+        self.assertEqual(report["changes"][0]["change"], "updated")
+        # A replaced package under the same version is listed but called out for maintainers.
+        release = world.repos[101]["releases"][0]
+        swapped = zipped({"mod.json": json.dumps(manifest(version="1.11.0")).encode(), "Main.cs": b"// changed"})
+        world.assets[9001] = swapped
+        release["assets"] = [dict(release["assets"][0], id=9001, size=len(swapped),
+                                  digest="sha256:" + hashlib.sha256(swapped).hexdigest())]
+        fourth, _, report = world.scan(third, state, now=NOW + timedelta(hours=1))
+        self.assertEqual((fourth["mods"][0]["assetId"], report["changes"][0]["change"]), (9001, "asset-replaced"))
+
+    def test_maintainer_exclusions(self):
+        world = example_world()
+        world.publish(101, manifest(version="1.1.0"), release_id=211, asset_id=311)
+        catalogue, state, _ = world.scan()
+        digest = next(row["sha256"] for row in catalogue["mods"] if row["id"] == "winter")
+        cases = [
+            ({"repositoryId": 102}, [(101, "orchard", "1.1.0")]),
+            ({"repositoryId": 102, "mod": "winter"}, [(101, "orchard", "1.1.0"), (102, "orchard", "1.0.0")]),
+            ({"releaseId": 211}, [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")]),
+            ({"assetId": 311}, [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")]),
+            ({"sha256": digest}, [(101, "orchard", "1.1.0"), (102, "orchard", "1.0.0")]),
+        ]
+        for rule, expected in cases:
+            rules = policy(dict(rule, reason="reported as harmful"))
+            with self.subTest(rule=rule):
+                fresh, _, report = example_world_with_update().scan(rules=rules)
+                self.assertEqual(listed(fresh), expected)
+                self.assertTrue(any(e["status"] == "excluded" and "reported as harmful" in e["reason"] for e in report["entries"]))
+                # The same rules apply to cached listings and to an offline restore of an old snapshot.
+                cached, _, _ = world.scan(catalogue, state, rules, now=NOW + timedelta(hours=1))
+                self.assertEqual(listed(cached), expected)
+                if "releaseId" not in rule and "assetId" not in rule:
+                    restored, _, report = discover.run(None, rules, catalogue, state, NOW, offline=True)
+                    self.assertEqual(listed(restored), expected)
+                    self.assertEqual(report["status"], "offline")
+        for bad in ({"repositoryId": 1}, {"repositoryId": "1", "reason": "x"}, {"sha256": "ABC", "reason": "x"},
+                    {"releaseId": 1, "assetId": 2, "reason": "x"}, {"reason": "x"}, {"repositoryId": True, "reason": "x"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                policy(bad)
+
+    def test_large_losses_need_a_human(self):
+        world = World()
+        for number in range(8):
+            world.repo(200 + number, 60 + number, f"author{number}/Mod")
+            world.publish(200 + number, manifest(f"mod{number}"))
+        catalogue, state, _ = world.scan()
+        self.assertEqual(len(catalogue["mods"]), 8)
+        for number in range(6):
+            world.repos[200 + number]["meta"]["topics"] = []
+        with self.assertRaisesRegex(discover.RunFailed, "6 of 8 listings would disappear"):
+            world.scan(catalogue, state)
+        self.assertEqual(len(world.scan(catalogue, state, allow_drop=True)[0]["mods"]), 2)
+        # Maintainer exclusions are deliberate and do not trip the guard.
+        rules = policy(*[{"repositoryId": 200 + number, "reason": "spam"} for number in range(8)])
+        for number in range(6):
+            world.repos[200 + number]["meta"]["topics"] = [TOPIC]
+        self.assertEqual(world.scan(catalogue, state, rules)[0]["mods"], [])
+
+    def test_identities_keep_full_64_bit_precision(self):
+        world = World()
+        big = 2 ** 63 - 1
+        world.repo(big, big - 1, "sample-author/Orchard")
+        world.publish(big, manifest(), release_id=big - 2, asset_id=big - 3)
+        text = discover.dump(world.scan()[0])
+        self.assertIn(f'"repositoryId": {big},', text)
+        row = read_catalogue(text)["mods"][0]
+        self.assertEqual((row["repositoryId"], row["ownerId"], row["releaseId"], row["assetId"]), (big, big - 1, big - 2, big - 3))
+
+    def test_report_escapes_untrusted_text(self):
+        world = example_world()
+        index = world.repos[102]["files"][""]
+        index["mods.json"] = json.dumps({"version": 1, "mods": [{"id": "x|<script>`\n# [a](b)"}]}).encode()
+        text = discover.markdown(world.scan()[2])
+        self.assertIn("x\\|\\<script\\>\\` \\# \\[a\\](b)", text)
+        self.assertNotIn("<script>", text)
+
+
+def example_world_with_update():
+    world = example_world()
+    world.publish(101, manifest(version="1.1.0"), release_id=211, asset_id=311)
+    return world
+
+
+class CommandTests(unittest.TestCase):
+    def run_cli(self, world, *argv):
+        output = io.StringIO()
+        with mock.patch.object(discover, "GitHub", functools.partial(GitHub, transport=world, sleep=world.sleeps.append)), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            try:
+                discover.main(list(argv))
+                code = 0
+            except SystemExit as error:
+                code = error.code
+        return code, output.getvalue() + (code if isinstance(code, str) else "")
+
+    def test_failed_runs_leave_the_snapshot_alone_and_old_snapshots_restore(self):
+        world = example_world()
+        with tempfile.TemporaryDirectory() as folder:
+            live, older, restored = Path(folder, "live"), Path(folder, "older"), Path(folder, "restored")
+            self.assertNotEqual(self.run_cli(world, "run", "--out", str(live))[0], 0)  # no --bootstrap
+            self.assertFalse((live / "catalogue.json").exists())
+            self.assertEqual(self.run_cli(world, "run", "--out", str(older), "--bootstrap")[0], 0)
+            world.publish(101, manifest(version="1.1.0"))
+            code, text = self.run_cli(world, "run", "--out", str(live), "--previous", str(older))
+            self.assertEqual(code, 0, text)
+            self.assertIn("1.0.0 -\\> 1.1.0", text)
+            good = (live / "catalogue.json").read_bytes()
+            self.assertNotIn(b"\r", good)
+            self.assertEqual(sorted(p.name for p in live.iterdir()), ["catalogue.json", "report.json", "report.md", "state.json"])
+
+            # Dry run: nothing that a later run reads is touched.
+            code, _ = self.run_cli(world, "run", "--out", str(live), "--previous", str(live), "--dry-run")
+            self.assertEqual((code, (live / "catalogue.json").read_bytes()), (0, good))
+            self.assertTrue((live / "dry-run-catalogue.json").exists())
+
+            # A scan that would wipe the catalogue fails and changes nothing.
+            for repo in world.repos.values():
+                repo["meta"]["topics"] = []
+            code, text = self.run_cli(world, "run", "--out", str(live), "--previous", str(live))
+            self.assertIn("would disappear", text)
+            self.assertEqual((live / "catalogue.json").read_bytes(), good)
+            self.assertIn("left unchanged", (live / "last-failure.md").read_text("utf-8"))
+
+            # An interrupted write leaves the old file; a damaged snapshot is refused as input.
+            with mock.patch.object(discover.os, "replace", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                discover.write(live, [("catalogue.json", "{}")])
+            self.assertEqual((live / "catalogue.json").read_bytes(), good)
+            broken = Path(folder, "broken")
+            broken.mkdir()
+            (broken / "catalogue.json").write_text('{"version": 1, "mods": [', "utf-8")
+            code, text = self.run_cli(world, "run", "--out", str(restored), "--previous", str(broken))
+            self.assertIn("cannot be used", text)
+
+            # Roll back: rebuild from the older snapshot offline, with today's exclusions applied.
+            rules = Path(folder, "policy.json")
+            rules.write_text(json.dumps({"officialRepositoryIds": [], "allowedForkIds": [],
+                                         "exclude": [{"repositoryId": 102, "mod": "winter", "reason": "withdrawn"}]}), "utf-8")
+            code, text = self.run_cli(world, "run", "--offline", "--out", str(restored), "--previous", str(older), "--policy", str(rules))
+            self.assertEqual(code, 0, text)
+            snapshot = read_catalogue((restored / "catalogue.json").read_text("utf-8"))
+            self.assertEqual(listed(snapshot), [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0")])
+            # The restored folder works as the next run's starting point even without state.json.
+            (restored / "state.json").unlink()
+            for repo in world.repos.values():
+                repo["meta"]["topics"] = [TOPIC]
+            code, text = self.run_cli(world, "run", "--out", str(restored), "--previous", str(restored), "--policy", str(rules))
+            self.assertEqual(code, 0, text)
+            snapshot = read_catalogue((restored / "catalogue.json").read_text("utf-8"))
+            self.assertEqual(listed(snapshot), [(101, "orchard", "1.1.0"), (102, "orchard", "1.0.0")])
+
+    def test_author_check_of_a_repository(self):
+        world = example_world()
+        code, text = self.run_cli(world, "check", "sample-team/seasons")
+        self.assertEqual(code, 0, text)
+        self.assertIn("[accepted] winter 1.0.0", text)
+        self.assertIn("qualifies for discovery", text)
+        world.repos[101]["meta"]["topics"] = []
+        world.publish(101, manifest(version="1.1.0"), package={"mod.json": b"{}"})
+        code, text = self.run_cli(world, "check", "sample-author/Orchard")
+        self.assertEqual(code, 0, text)  # the older release still qualifies; the newer one is explained
+        self.assertIn("[skipped] orchard 1.1.0", text)
+        self.assertIn("Add it to opt in", text)
+        world.repos[101]["releases"].clear()
+        code, text = self.run_cli(world, "check", "sample-author/Orchard")
+        self.assertEqual(code, 1)
+        self.assertIn("no published stable release tagged orchard-v<version>", text)
+        self.assertIn("cannot find", self.run_cli(world, "check", "nobody/nothing")[1])
+        self.assertIn("owner/name", self.run_cli(world, "check", "not a repository")[1])
+        world.broken["/repos/"] = reply({"message": "API rate limit exceeded"}, 403, **{"x-ratelimit-remaining": "0", "x-ratelimit-reset": "9999999999"})
+        self.assertIn("try again later", self.run_cli(world, "check", "sample-author/Orchard")[1])
+
+    def test_author_check_of_a_local_folder_and_zip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mod = Path(folder, "orchard")
+            (mod / "Server").mkdir(parents=True)
+            (mod / "mod.json").write_bytes(b"\xef\xbb\xbf" + (EXAMPLES / "single/mod.json").read_bytes())
+            self.assertIn("no server project", self.run_cli(World(), "check", "--local", str(mod))[1])
+            (mod / "Server" / "Orchard.cs").write_text("// script", "utf-8")
+            code, text = self.run_cli(World(), "check", "--local", str(mod))
+            self.assertEqual(code, 0, text)
+            self.assertIn("Tag the release commit orchard-v1.0.0 and attach orchard-1.0.0.zip", text)
+            package = Path(folder, "orchard-1.0.0.zip")
+            package.write_bytes(zipped({"mod.json": (EXAMPLES / "single/mod.json").read_bytes(), "Orchard.cs": b""}))
+            code, text = self.run_cli(World(), "check", "--local", str(mod), "--zip", str(package))
+            self.assertEqual(code, 0, text)
+            self.assertIn("SHA-256 " + hashlib.sha256(package.read_bytes()).hexdigest(), text)
+            wrong = Path(folder, "orchard.zip")
+            wrong.write_bytes(package.read_bytes())
+            self.assertIn("must be named orchard-1.0.0.zip", self.run_cli(World(), "check", "--local", str(mod), "--zip", str(wrong))[1])
+            (mod / "mod.json").write_text('{"id": "Orchard"}', "utf-8")
+            self.assertIn("lowercase", self.run_cli(World(), "check", "--local", str(mod))[1])
+            self.assertIn("Cannot read", self.run_cli(World(), "check", "--local", str(Path(folder, "missing")))[1])
+
+
+class SafetyTests(unittest.TestCase):
+    def test_archives_are_inspected_without_trusting_their_headers(self):
+        meta = mods.listing_meta(manifest(), "orchard", "1.0.0")
+        text = json.dumps(manifest()).encode()
+        check = lambda data: mods.inspect_package(data, "orchard", "1.0.0", meta, "script", False)
+        check(zipped({"mod.json": text, "Main.cs": b"", "data/": b"", "data/a.txt": b"x"}))
+        many = zipped({"mod.json": text, **{f"f{n}.cs": b"" for n in range(mods.MAX_FILES)}})
+        bomb = zipped({"mod.json": text, "Main.cs": b"", "big.bin": b"\0" * (mods.MAX_ZIP + 1)})
+        huge_manifest = zipped({"mod.json": b" " * (mods.MAX_MANIFEST + 1), "Main.cs": b""})
+        twice = zipped({"mod.json": text, "Main.cs": b"", "main.CS": b""})
+        encrypted = bytearray(zipped({"mod.json": text, "Main.cs": b""}))
+        for at in (m.start() for m in re.finditer(b"PK\x01\x02", bytes(encrypted))):
+            encrypted[at + 8] |= 1
+        zip64 = zipped({"mod.json": text, "Main.cs": b""})
+        zip64 = zip64[:-22] + b"PK\x06\x07" + b"\0" * 16 + zip64[-22:]
+        lying = bytearray(zipped({"mod.json": text, "Main.cs": b""}))
+        lying[-10:-6] = (64 << 20).to_bytes(4, "little")  # claims a 64 MiB central directory
+        for name, data in (("entries", many), ("64 MiB", bomb), ("larger than 1 MiB", huge_manifest),
+                           ("duplicate", twice), ("encrypted", bytes(encrypted)), ("ZIP64", zip64),
+                           ("directory is too large", bytes(lying)), ("not a ZIP", b""), ("not a ZIP", b"PK\x05\x06")):
+            with self.subTest(name=name), self.assertRaisesRegex(mods.Reject, name):
+                check(data)
+
+    def test_client_only_talks_to_github_and_bounds_what_it_reads(self):
+        world = World()
+        world.assets[7] = b"x" * 50
+        world.repo(1, 1, "a/b")
+        client = world.client(token="secret")
+        self.assertEqual(client.get("/repos/a/b/releases/assets/7", accept=github.BINARY, limit=50, download=True), b"x" * 50)
+        sent = dict(world.headers)
+        self.assertEqual(sent["https://api.github.com/repos/a/b/releases/assets/7"]["Authorization"], "Bearer secret")
+        self.assertNotIn("Authorization", sent["https://release-assets.githubusercontent.com/a/7"])
+        with self.assertRaises(github.TooLarge):
+            client.get("/repos/a/b/releases/assets/7", limit=49, download=True)
+        with self.assertRaises(github.Unavailable):  # asset hosts are only allowed for downloads
+            client.get("/repos/a/b/releases/assets/7")
+        for target in ("http://api.github.com/x", "https://evil.example/x", "https://api.github.com@evil.example/x",
+                       "https://api.github.com:8443/x", "file:///etc/passwd", ""):
+            world.broken["/redirect"] = reply(b"", 302, location=target)
+            with self.subTest(target=target), self.assertRaises(github.Unavailable):
+                client.get("/redirect", download=True)
+        world.broken["/loop"] = reply(b"", 302, location="https://api.github.com/loop")
+        with self.assertRaises(github.Unavailable):
+            client.get("/loop")
+        world.broken["/flaky"] = [reply({}, 500), TimeoutError(), reply({"ok": 1})]
+        self.assertEqual(client.json("/flaky"), {"ok": 1})
+        self.assertEqual(world.sleeps, [1, 2])
+        world.broken["/down"] = reply({}, 503)
+        with self.assertRaises(github.Unavailable):
+            client.get("/down")
+        world.broken["/html"] = reply(b"<html>")
+        with self.assertRaises(github.Unavailable):
+            client.json("/html")
+        world.broken["/denied"] = reply({"message": "bad credentials"}, 401)
+        with self.assertRaises(github.Fatal):
+            client.get("/denied")
+        for status in (404, 410, 451):
+            world.broken["/missing"] = reply({}, status)
+            with self.assertRaises(github.NotFound):
+                client.get("/missing")
+
+    def test_real_transport_does_not_follow_redirects_itself(self):
+        self.assertIsNone(github._NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://example.invalid/"))
+
+
+if __name__ == "__main__":
+    unittest.main()

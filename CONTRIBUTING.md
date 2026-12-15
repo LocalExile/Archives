@@ -32,4 +32,5 @@ game files and unreviewed extracts out of commits, issues and test output.
 Follow the [security policy](SECURITY.md) to report vulnerabilities or exposed data privately.
 
 Do not submit mod binaries or listings here. Keep releases in their source repositories.
-Catalogue tests must stay offline and must never execute a mod.
+Catalogue tests must stay offline and must never execute a mod. Discovery tests use the
+fake GitHub in `catalogue/test_discover.py`; add a case there for every new rule or failure mode.
