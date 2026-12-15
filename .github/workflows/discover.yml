@@ -51,15 +51,27 @@ jobs:
           # Asked from the API because scheduled runs do not carry the repository in their event.
           BRANCH=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
           export BRANCH
-          # Newest snapshot artifacts first, however many dry runs came after them.
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=catalogue-snapshot&per_page=100" \
-            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == env.BRANCH)]
-                  | sort_by(.created_at) | reverse | .[].workflow_run.id')
+          # Newest snapshot artifacts first across all pages, however many other runs came after them.
+          runs=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?name=catalogue-snapshot&per_page=100" \
+            | python -c '
+          import json, os, sys
+          branch = os.environ["BRANCH"]
+          items = [a for page in json.load(sys.stdin) for a in page.get("artifacts", [])
+                   if not a.get("expired") and (a.get("workflow_run") or {}).get("head_branch") == branch]
+          items.sort(key=lambda a: a.get("created_at", ""), reverse=True)
+          seen = set()
+          for a in items:
+              run_id = a["workflow_run"]["id"]
+              if run_id not in seen:
+                  seen.add(run_id)
+                  print(run_id)
+          ')
           for run in $runs; do
             # Only a successful run of this workflow, in this repository, on the default branch counts.
             trusted=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
               --jq 'select(.conclusion == "success" and .path == ".github/workflows/discover.yml"
                            and (.event == "schedule" or .event == "workflow_dispatch")
+                           and .head_branch == env.BRANCH
                            and .head_repository.full_name == env.GITHUB_REPOSITORY) | .id')
             if [ -n "$trusted" ]; then
               # The newest snapshot must be used. If it cannot be downloaded the job fails here
