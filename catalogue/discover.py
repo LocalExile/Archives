@@ -22,7 +22,7 @@ from validate import SCHEMA, read_catalogue
 ROOT = Path(__file__).parent
 TOPIC = "localexile-mod"
 REPOSITORY = re.compile(SCHEMA["$defs"]["mod"]["properties"]["repository"]["pattern"])
-TAG = re.compile(r"(.+)-v([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})")
+TAG = re.compile(r"(.+)-v((?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8}))")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 MAX_ID = (1 << 63) - 1
@@ -94,13 +94,14 @@ def excluded(policy, row):
 
 # ---- one repository ----------------------------------------------------------------------
 
-def fetch_text(gh, path, what):
+def fetch_text(gh, path, what, limit=mods.MAX_MANIFEST):
     try:
-        return gh.get(path, accept=github.RAW, limit=mods.MAX_MANIFEST).decode("utf-8-sig")
+        return gh.get(path, accept=github.RAW, limit=limit).decode("utf-8-sig")
     except NotFound:
         return None
     except TooLarge as error:
-        raise Reject(f"{what} is larger than 1 MiB") from error
+        size = "1 MiB" if limit == mods.MAX_INDEX else "128 KiB"
+        raise Reject(f"{what} is larger than {size}") from error
     except UnicodeDecodeError as error:
         raise Reject(f"{what} is not UTF-8 text") from error
 
@@ -254,7 +255,7 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
         manifest = mods.read_manifest(text)
         meta = mods.listing_meta(manifest, mod_id, version)
         if layout == "collection":
-            index = fetch_text(gh, f"{base}/contents/mods.json{ref}", "mods.json")
+            index = fetch_text(gh, f"{base}/contents/mods.json{ref}", "mods.json", mods.MAX_INDEX)
             if index is None:
                 raise Reject(f"mods.json is missing at tag {tag}")
             mods.check_index(index, mod_id, version, meta, f"mods.json at tag {tag}")
@@ -298,7 +299,7 @@ def evaluate(gh, meta, policy, cache):
     notes, rejects, accepted, pending = [], {}, {}, []
     try:
         single = fetch_text(gh, base + "/contents/mod.json", "mod.json")
-        index = fetch_text(gh, base + "/contents/mods.json", "mods.json")
+        index = fetch_text(gh, base + "/contents/mods.json", "mods.json", mods.MAX_INDEX)
         if single is not None and index is not None:
             raise Reject("the repository has both mod.json and mods.json at its root; keep one layout")
         if single is None and index is None:
@@ -795,9 +796,10 @@ def check_local(folder, package):
             raise Reject(f"--local takes the folder that contains mod.json; {folder} is not a folder")
         folder = folder.resolve()  # so "." inside mods/<id> still finds the collection's mods.json
 
-        def text_of(path):
-            if path.stat().st_size > mods.MAX_MANIFEST:
-                raise Reject(f"{path.name} is larger than 1 MiB")
+        def text_of(path, limit=mods.MAX_MANIFEST):
+            if path.stat().st_size > limit:
+                size = "1 MiB" if limit == mods.MAX_INDEX else "128 KiB"
+                raise Reject(f"{path.name} is larger than {size}")
             return path.read_text("utf-8-sig")
         files = [p.name for p in folder.iterdir() if p.is_file()]
         folders = [p.name for p in folder.iterdir() if p.is_dir()]
@@ -825,7 +827,7 @@ def check_local(folder, package):
         if folder.parent.name == "mods" and index.is_file():
             if folder.name != mod_id:
                 raise Reject(f"the folder must be named mods/{mod_id} to match the mod's id")
-            mods.check_index(text_of(index), mod_id, version, meta)
+            mods.check_index(text_of(index, mods.MAX_INDEX), mod_id, version, meta)
             print("mods.json lists this mod and agrees with its mod.json")
         print(f"Tag the release commit {mod_id}-v{version} and attach {mod_id}-{version}.zip")
         if package:

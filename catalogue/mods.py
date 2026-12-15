@@ -16,13 +16,18 @@ from validate import SCHEMA, check_json, invalid_constant, unique_object
 
 MAX_ZIP = 64 << 20  # Waypoint refuses larger downloads and larger extracted packages
 MAX_FILES = 2000
-MAX_MANIFEST = 1 << 20
+MAX_MANIFEST = 128 << 10  # Waypoint ModCatalog and ModBridge refuse mod.json over 128 KiB
+MAX_INDEX = 1 << 20
+MAX_PATH = 240
+MAX_DEPTH = 32
 ROW = Draft202012Validator({"$ref": "#/$defs/mod", "$defs": SCHEMA["$defs"]})
 ID = re.compile(SCHEMA["$defs"]["mod"]["properties"]["id"]["pattern"])
-VERSION = re.compile(SCHEMA["$defs"]["mod"]["properties"]["version"]["pattern"])
+VERSION = re.compile(r"^(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})(?![\s\S])")
+RESERVED_WIN = re.compile(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)
+BAD_WIN_CHARS = set('<>:"|?*\x7f/\\')
 META = ("id", "name", "author", "description", "version", "kind", "depends", "leagues",
         "compatibleClientVersions")
-FIELDS = {name.lower(): name for name in META + ("assembly", "path", "type", "settings", "mods")}
+FIELDS = {name.lower(): name for name in META + ("assembly", "enabled", "preload", "path", "type", "settings", "mods")}
 NATIVE = (".exe", ".so", ".dylib", ".sys")
 HINTS = {
     "id": "use 1 to 128 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit, "
@@ -64,10 +69,18 @@ def read_manifest(text, name="mod.json"):
     return data
 
 
+def _safe_segment(part):
+    """True when one path component is safe on both Windows and Linux."""
+    return (bool(part) and len(part) <= 255 and part not in (".", "..")
+            and part == part.rstrip(". ")
+            and not RESERVED_WIN.match(part)
+            and not any(ord(char) < 32 or char in BAD_WIN_CHARS for char in part))
+
+
 def assembly_of(manifest, mod_id, name="mod.json"):
     """File name of the compiled server assembly, as Waypoint will look for it."""
     assembly = manifest.get("assembly", mod_id + ".dll")
-    if not isinstance(assembly, str) or not re.fullmatch(r"[^/\\:\x00-\x1f]+\.dll", assembly, re.I):
+    if not isinstance(assembly, str) or not assembly.lower().endswith(".dll") or not _safe_segment(assembly):
         raise Reject(f"{name}: assembly must be a plain file name ending in .dll")
     return assembly
 
@@ -81,6 +94,11 @@ def listing_meta(manifest, mod_id, version, name="mod.json"):
         raise Reject(f"{name} id must be {mod_id!r}")
     if manifest.get("version") != version:
         raise Reject(f"{name} version must be {version!r} to match the release tag and ZIP name")
+    if not VERSION.match(version):
+        raise Reject(f"{name} version: {HINTS['version']} (no leading zeros)")
+    for flag in ("enabled", "preload"):
+        if flag in manifest and type(manifest[flag]) is not bool:
+            raise Reject(f"{name}: {flag} must be true or false")
     kind = manifest.get("kind", "feature")
     meta = {"id": mod_id, "name": manifest.get("name"), "author": manifest.get("author"),
             "description": manifest.get("description", ""), "version": version,
@@ -107,7 +125,8 @@ def read_index(text, name="mods.json"):
 def check_index(text, mod_id, version, meta, name="mods.json"):
     """A collection index must list the mod once and agree with its mod.json."""
     rows = read_index(text, name)
-    mine =[row for row in rows if isinstance(row, dict) and row.get("id") == mod_id]
+    mine = [row for row in rows if isinstance(row, dict)
+            and any(k.lower() == "id" and isinstance(v, str) and v.lower() == mod_id for k, v in row.items())]
     if len(mine) != 1:
         raise Reject(f"{name} must list {mod_id} exactly once")
     if any(key.lower() == "nativeclient" for key in mine[0]):
@@ -147,16 +166,101 @@ def tree_type(root, server):
 
 def _entry_count(data):
     """Entries promised by the ZIP end record, checked before zipfile allocates for them."""
-    at = len(data) - 22 if data[-22:-18] == b"PK\x05\x06" and data[-2:] == b"\0\0" \
-        else data.rfind(b"PK\x05\x06", max(0, len(data) - 65557))
-    if at < 0 or len(data) - at < 22:
+    end, at = len(data), -1
+    limit, pos = max(0, end - 65557), end
+    while True:
+        pos = data.rfind(b"PK\x05\x06", limit, pos)
+        if pos < 0:
+            break
+        if end - pos >= 22 and struct.unpack_from("<H", data, pos + 20)[0] == end - pos - 22:
+            at = pos
+            break
+    if at < 0:
         raise Reject("the asset is not a ZIP archive")
-    count, size = struct.unpack_from("<HL", data, at + 10)
-    if data[max(0, at - 20):at][:4] == b"PK\x06\x07" or count == 0xFFFF or size == 0xFFFFFFFF:
+    count, size, offset = struct.unpack_from("<HLL", data, at + 10)
+    if data[max(0, at - 20):at][:4] == b"PK\x06\x07" or count == 0xFFFF or size == 0xFFFFFFFF or offset == 0xFFFFFFFF:
         raise Reject("ZIP64 archives are not accepted")
     if size > MAX_FILES * 1024:
         raise Reject("the ZIP directory is too large")
     return count
+
+
+def _has_zip64_extra(extra):
+    """True when a ZIP extra-field sequence contains a ZIP64 extended information block (0x0001)."""
+    pos = 0
+    while pos + 4 <= len(extra):
+        header_id, size = struct.unpack_from("<HH", extra, pos)
+        if header_id == 0x0001:
+            return True
+        pos += 4 + size
+    return False
+
+
+def _verify_entry(data, info, remaining, capture=False):
+    """Verify an entry's local header, real decompressed size and CRC without inflating bombs."""
+    offset = info.header_offset
+    if offset < 0 or offset + 30 > len(data) or data[offset:offset + 4] != b"PK\x03\x04":
+        raise Reject(f"{info.filename[:80]!r} in the ZIP has a damaged header")
+    _, lfh_flags, lfh_method, _, _, lfh_crc, lfh_comp, lfh_uncomp, fname_len, extra_len = \
+        struct.unpack_from("<HHHHHLLLHH", data, offset + 4)
+    name_start = offset + 30
+    extra_start = name_start + fname_len
+    data_start = extra_start + extra_len
+    data_end = data_start + info.compress_size
+    if (info.compress_size < 0 or info.file_size < 0 or data_end > len(data)
+            or lfh_method != info.compress_type or (lfh_flags & 1) != (info.flag_bits & 1)):
+        raise Reject(f"{info.filename[:80]!r} in the ZIP has a mismatched header")
+    if not (info.flag_bits & 0x08) and (lfh_crc, lfh_comp, lfh_uncomp) != (info.CRC, info.compress_size, info.file_size):
+        raise Reject(f"{info.filename[:80]!r} in the ZIP has a mismatched header")
+    if _has_zip64_extra(data[extra_start:data_start]):
+        raise Reject(f"ZIP64 and newer ZIP features are not accepted: {info.filename[:80]!r}")
+    try:
+        raw_name = info.orig_filename.encode("utf-8" if info.flag_bits & 0x800 else "cp437")
+    except UnicodeEncodeError as error:
+        raise Reject(f"unsafe path in ZIP: {info.filename[:80]!r}") from error
+    if data[name_start:extra_start] != raw_name:
+        raise Reject(f"{info.filename[:80]!r} in the ZIP has a mismatched header")
+    view = memoryview(data)[data_start:data_end]
+    if info.compress_type == zipfile.ZIP_STORED:
+        if info.compress_size != info.file_size:
+            raise Reject(f"{info.filename[:80]!r} in the ZIP has a mismatched size")
+        if info.file_size > remaining:
+            raise Reject("the ZIP unpacks to more than 64 MiB")
+        if (zlib.crc32(view) & 0xFFFFFFFF) != info.CRC:
+            raise Reject(f"{info.filename[:80]!r} in the ZIP is corrupted")
+        return bytes(view) if capture else b""
+    dec = zlib.decompressobj(-zlib.MAX_WBITS)
+    pos, actual, crc, chunks = 0, 0, 0, []
+    cap = min(info.file_size, remaining)
+    try:
+        while pos < len(view) or dec.unconsumed_tail:
+            feed = dec.unconsumed_tail if dec.unconsumed_tail else view[pos:pos + 65536]
+            if not dec.unconsumed_tail:
+                pos += len(feed)
+            out = dec.decompress(feed, min(65536, cap - actual + 1))
+            actual += len(out)
+            if actual > info.file_size or actual > remaining:
+                raise Reject(f"{info.filename[:80]!r} in the ZIP unpacks larger than declared")
+            if out:
+                crc = zlib.crc32(out, crc)
+                if capture:
+                    chunks.append(out)
+            if dec.eof:
+                break
+        if not dec.eof:
+            out = dec.flush(min(65536, cap - actual + 1))
+            actual += len(out)
+            if actual > info.file_size or actual > remaining:
+                raise Reject(f"{info.filename[:80]!r} in the ZIP unpacks larger than declared")
+            if out:
+                crc = zlib.crc32(out, crc)
+                if capture:
+                    chunks.append(out)
+    except zlib.error as error:
+        raise Reject(f"{info.filename[:80]!r} in the ZIP cannot be read") from error
+    if not dec.eof or dec.unused_data or pos < len(view) or actual != info.file_size or (crc & 0xFFFFFFFF) != info.CRC:
+        raise Reject(f"{info.filename[:80]!r} in the ZIP is corrupted or truncated")
+    return b"".join(chunks) if capture else b""
 
 
 def _managed(data):
@@ -168,25 +272,52 @@ def _managed(data):
         pe = struct.unpack_from("<L", data, 0x3C)[0]
         if data[:2] != b"MZ" or data[pe:pe + 4] != b"PE\0\0":
             return False
-        sections, optional_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+        sections, optional_size, chars = (
+            struct.unpack_from("<H", data, pe + 6)[0],
+            struct.unpack_from("<H", data, pe + 20)[0],
+            struct.unpack_from("<H", data, pe + 22)[0],
+        )
+        if not chars & 0x2000:  # IMAGE_FILE_DLL
+            return False
         optional = pe + 24
+        if optional + optional_size + 40 * sections > len(data):
+            return False
         directories = optional + {0x10B: 96, 0x20B: 112}[struct.unpack_from("<H", data, optional)[0]]
-        if struct.unpack_from("<L", data, directories - 4)[0] < 15:
+        if directories + 15 * 8 > optional + optional_size or struct.unpack_from("<L", data, directories - 4)[0] < 15:
+            return False
+        if struct.unpack_from("<LL", data, directories) != (0, 0):  # native export table
             return False
 
         def mapped(rva, size):
             """File bytes behind a virtual address range, or b'' when no section holds all of it."""
+            if rva == 0 or size == 0:
+                return b""
             for number in range(sections):
                 address, stored, offset = struct.unpack_from("<LLL", data, optional + optional_size + 40 * number + 12)
-                if address <= rva and rva + size <= address + stored:
-                    chunk = data[offset + rva - address:offset + rva - address + size]
-                    return chunk if len(chunk) == size else b""
+                if address <= rva and rva + size <= address + stored and offset + rva - address + size <= len(data):
+                    return data[offset + rva - address:offset + rva - address + size]
             return b""
 
-        clr = mapped(*struct.unpack_from("<L", data, directories + 14 * 8), 72)
-        if len(clr) != 72 or struct.unpack_from("<L", clr)[0] != 72 or not struct.unpack_from("<L", clr, 16)[0] & 1:
+        clr_rva, clr_size = struct.unpack_from("<LL", data, directories + 14 * 8)
+        if clr_size < 72:
             return False
-        return mapped(struct.unpack_from("<L", clr, 8)[0], 4) == b"BSJB"
+        clr = mapped(clr_rva, 72)
+        if len(clr) != 72 or struct.unpack_from("<L", clr)[0] != 72:
+            return False
+        flags = struct.unpack_from("<L", clr, 16)[0]
+        if not flags & 0x1 or flags & 0x10:  # require IL-only, reject native entrypoint
+            return False
+        meta_rva, meta_size = struct.unpack_from("<LL", clr, 8)
+        if meta_size < 20:
+            return False
+        meta = mapped(meta_rva, meta_size)
+        if len(meta) != meta_size or meta[:4] != b"BSJB":
+            return False
+        ver_len = struct.unpack_from("<L", meta, 12)[0]
+        ver_padded = (ver_len + 3) & ~3
+        if 16 + ver_padded + 4 > meta_size:
+            return False
+        return struct.unpack_from("<H", meta, 16 + ver_padded + 2)[0] > 0
     except (struct.error, KeyError):
         return False
 
@@ -199,25 +330,31 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
         infos = archive.infolist()
-    except (zipfile.BadZipFile, ValueError, NotImplementedError, OSError, struct.error) as error:
+    except (zipfile.BadZipFile, ValueError, NotImplementedError, OSError, struct.error, OverflowError) as error:
         raise Reject("the asset is not a readable ZIP archive") from error
     if len(infos) != declared:
         raise Reject("the ZIP does not hold the number of entries it declares")
     files, seen, folders, total = {}, set(), set(), 0
     for info in infos:
         name = info.filename
-        parts = name.rstrip("/").split("/")
-        # Python rewrites some stored names (backslashes, NUL); any such difference is ambiguous between readers.
-        if (info.orig_filename != name or "\\" in name or name.startswith("/") or ":" in name
-                or any(part in ("", ".", "..") or part != part.rstrip(". ") for part in parts)
-                or any(ord(char) < 32 for char in name)):
+        if "\\" in name:
+            raise Reject(f"unsafe path in ZIP (uses backslashes; zip with 7-Zip, zip or PowerShell 7): {name[:80]!r}")
+        if info.orig_filename != name or name.startswith("/") or len(name) > MAX_PATH:
             raise Reject(f"unsafe path in ZIP: {name[:80]!r}")
-        if info.flag_bits & 1 or stat.S_ISLNK(info.external_attr >> 16):
+        parts = name.rstrip("/").split("/")
+        if len(parts) > MAX_DEPTH or not all(_safe_segment(part) for part in parts):
+            raise Reject(f"unsafe path in ZIP: {name[:80]!r}")
+        mode = info.external_attr >> 16
+        kind_bits = stat.S_IFMT(mode)
+        bad_mode = kind_bits and (not stat.S_ISDIR(mode) if name.endswith("/") else not stat.S_ISREG(mode))
+        if info.flag_bits & 1 or bad_mode:
             raise Reject(f"encrypted entries and links are not accepted: {name[:80]!r}")
         if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
             raise Reject(f"only stored or deflated ZIP entries are accepted: {name[:80]!r}")
-        if info.extract_version > 20:  # 45 marks ZIP64 fields, which ordinary tools only write for huge files
+        if info.extract_version > 20 or _has_zip64_extra(info.extra):
             raise Reject(f"ZIP64 and newer ZIP features are not accepted: {name[:80]!r}")
+        if name.endswith("/") and info.file_size != 0:
+            raise Reject(f"directory entry carries data in ZIP: {name[:80]!r}")
         if "/".join(parts).lower() in seen:
             raise Reject(f"duplicate path in ZIP: {name[:80]!r}")
         seen.add("/".join(parts).lower())
@@ -235,20 +372,28 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
     if "mod.json" not in files:
         raise Reject("mod.json must be at the top level of the ZIP, not inside a folder "
                      "(zip the files, not the folder that holds them)")
-
-    def head(name, limit):
-        try:
-            with archive.open(files[name]) as stream:
-                # Never ask for more than the entry declares: zipfile inflates up to the amount requested.
-                return stream.read(min(limit, files[name].file_size))
-        except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, OSError, EOFError) as error:
-            raise Reject(f"{name[:80]!r} in the ZIP cannot be read") from error
-
     if files["mod.json"].file_size > MAX_MANIFEST:
-        raise Reject("mod.json in the ZIP is larger than 1 MiB")
-    raw = head("mod.json", MAX_MANIFEST)
+        raise Reject("mod.json in the ZIP is larger than 128 KiB")
+
+    # Verify every entry's header, real decompressed size and CRC; capture only mod.json and DLLs.
+    remaining, raw_manifest, dlls = MAX_ZIP, b"", {}
+    for info in infos:
+        name = info.filename
+        low = name.lower()
+        if low.endswith(".client.dll"):
+            raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
+        if low.endswith(NATIVE):
+            raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
+        need = name == "mod.json" or (not name.endswith("/") and low.endswith(".dll"))
+        content = _verify_entry(data, info, remaining, capture=need)
+        remaining -= info.file_size
+        if name == "mod.json":
+            raw_manifest = content
+        elif need:
+            dlls[name] = content
+
     try:
-        manifest = read_manifest(raw.decode("utf-8-sig"), "mod.json in the ZIP")
+        manifest = read_manifest(raw_manifest.decode("utf-8-sig"), "mod.json in the ZIP")
     except UnicodeDecodeError as error:
         raise Reject("mod.json in the ZIP is not UTF-8 text") from error
     packed = listing_meta(manifest, mod_id, version, "mod.json in the ZIP")
@@ -257,12 +402,8 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         different.append("assembly")
     if different:
         raise Reject(f"mod.json in the ZIP differs from {source}: " + ", ".join(different))
-    for name in files:
-        low = name.lower()
-        if low.endswith(".client.dll"):
-            raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
-        # Reading a whole DLL is bounded by its declared size, and those were added up against 64 MiB above.
-        if low.endswith(NATIVE) or low.endswith(".dll") and not _managed(head(name, MAX_ZIP)):
+    for name, content in dlls.items():
+        if not _managed(content):
             raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
     top = [name for name in files if "/" not in name]
     if kind == "project":

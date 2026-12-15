@@ -37,19 +37,27 @@ def zipped(files):
     return buffer.getvalue()
 
 
-def managed_dll(flags=1, metadata=b"BSJB", sections=1):
-    """The smallest file that reads as an IL-only .NET assembly: one section with a CLR header and metadata."""
+def managed_dll(flags=1, metadata=b"BSJB", sections=1, pe32=False, chars=0x2000,
+                export_dir=(0, 0), clr_size=72, meta_size=24, streams=1, optional_size=None):
+    """A structurally valid minimal IL-only .NET assembly: one section with a CLR header and metadata root."""
     data = bytearray(1024)
     data[:2], data[0x80:0x84] = b"MZ", b"PE\0\0"
     struct.pack_into("<L", data, 0x3C, 0x80)
     struct.pack_into("<H", data, 0x86, sections)
-    struct.pack_into("<H", data, 0x94, 240)                           # size of the PE32+ optional header
-    struct.pack_into("<H", data, 0x98, 0x20B)
-    struct.pack_into("<L", data, 0x98 + 108, 16)                      # number of data directories
-    struct.pack_into("<LL", data, 0x98 + 112 + 14 * 8, 0x2000, 72)    # CLR header at RVA 0x2000
-    struct.pack_into("<LLLL", data, 0x98 + 240 + 8, 0x200, 0x2000, 0x200, 0x200)  # section: RVA 0x2000 -> file 0x200
-    struct.pack_into("<LLLLL", data, 0x200, 72, 0, 0x2100, 4, flags)  # size, version, metadata RVA and size, flags
+    opt_size = (224 if pe32 else 240) if optional_size is None else optional_size
+    struct.pack_into("<H", data, 0x94, opt_size)
+    struct.pack_into("<H", data, 0x96, chars)
+    magic, dirs_off = (0x10B, 96) if pe32 else (0x20B, 112)
+    struct.pack_into("<H", data, 0x98, magic)
+    struct.pack_into("<L", data, 0x98 + dirs_off - 4, 16)
+    struct.pack_into("<LL", data, 0x98 + dirs_off, *export_dir)
+    struct.pack_into("<LL", data, 0x98 + dirs_off + 14 * 8, 0x2000, clr_size)
+    struct.pack_into("<LLLL", data, 0x98 + opt_size + 8, 0x200, 0x2000, 0x200, 0x200)  # section: RVA 0x2000 -> file 0x200
+    struct.pack_into("<LLLLL", data, 0x200, 72, 0, 0x2100, meta_size, flags)
     data[0x300:0x304] = metadata
+    struct.pack_into("<HHLL", data, 0x304, 1, 1, 0, 4)  # major, minor, reserved, version length
+    data[0x310:0x314] = b"v4.0"
+    struct.pack_into("<HH", data, 0x314, 0, streams)    # flags, stream count
     return bytes(data)
 
 
@@ -667,7 +675,7 @@ class SafetyTests(unittest.TestCase):
         zip64 = zip64[:-22] + b"PK\x06\x07" + b"\0" * 16 + zip64[-22:]
         lying = bytearray(zipped({"mod.json": text, "Main.cs": b""}))
         lying[-10:-6] = (64 << 20).to_bytes(4, "little")  # claims a 64 MiB central directory
-        for name, data in (("entries", many), ("64 MiB", bomb), ("larger than 1 MiB", huge_manifest),
+        for name, data in (("entries", many), ("64 MiB", bomb), ("larger than 128 KiB", huge_manifest),
                            ("duplicate", twice), ("encrypted", bytes(encrypted)), ("ZIP64", zip64),
                            ("directory is too large", bytes(lying)), ("not a ZIP", b""), ("not a ZIP", b"PK\x05\x06")):
             with self.subTest(name=name), self.assertRaisesRegex(mods.Reject, name):
@@ -713,10 +721,6 @@ class SafetyTests(unittest.TestCase):
 
     def test_real_transport_does_not_follow_redirects_itself(self):
         self.assertIsNone(github._NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://example.invalid/"))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ReviewRegressionTests(unittest.TestCase):
@@ -1069,7 +1073,7 @@ class SecondReviewTests(unittest.TestCase):
             with contextlib.chdir(mod):
                 self.assertIn("exactly once", cli(self, World(), "check", "--local", ".")[1])
             (mod / "mod.json").write_bytes(b" " * (mods.MAX_MANIFEST + 1))
-            self.assertIn("larger than 1 MiB", cli(self, World(), "check", "--local", str(mod))[1])
+            self.assertIn("larger than 128 KiB", cli(self, World(), "check", "--local", str(mod))[1])
 
     def test_unlisted_or_stuck_repositories_cannot_crowd_out_listings(self):
         world = example_world()
@@ -1111,10 +1115,14 @@ class SecondReviewTests(unittest.TestCase):
         at = data.rfind(b"PK\x01\x02")  # the DLL's directory entry: declare only the 1024-byte header
         struct.pack_into("<L", data, at + 16, zlib.crc32(managed_dll()))
         struct.pack_into("<L", data, at + 24, 1024)
+        lfh = data.rfind(b"PK\x03\x04")
+        struct.pack_into("<L", data, lfh + 14, zlib.crc32(managed_dll()))
+        struct.pack_into("<L", data, lfh + 22, 1024)
         data = bytes(data)
         self.assertLess(len(data), 1 << 20)
         tracemalloc.start()
-        mods.inspect_package(data, "orchard", "1.0.0", meta, "project", False, "orchard.dll")
+        with self.assertRaisesRegex(mods.Reject, "larger than declared"):
+            mods.inspect_package(data, "orchard", "1.0.0", meta, "project", False, "orchard.dll")
         peak = tracemalloc.get_traced_memory()[1]
         tracemalloc.stop()
         self.assertLess(peak, 4 << 20)
@@ -1126,3 +1134,131 @@ class SecondReviewTests(unittest.TestCase):
             world.publish(300, manifest(f"mod{number}"), f"mods/mod{number}/")
         _, _, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1), client=world.client(max_requests=9))
         self.assertEqual([e["status"] for e in report["entries"] if e["mod"] in ("mod0", "mod1", "mod2")], ["accepted"] * 3)
+
+
+class HardeningTests(unittest.TestCase):
+    """Regressions for archive, PE, manifest, HTTP, state-machine and CLI review findings."""
+
+    def test_deep_and_long_zip_paths_are_rejected_bounded(self):
+        text = json.dumps(manifest()).encode()
+        meta = mods.listing_meta(manifest(), "orchard", "1.0.0")
+        check = lambda data: mods.inspect_package(data, "orchard", "1.0.0", meta, "script", False, "orchard.dll")
+        deep = "a/" * 2000 + "x.cs"
+        long_path = "d/" + "x" * 240 + ".cs"
+        for name in (deep, long_path):
+            with self.subTest(length=len(name)), self.assertRaisesRegex(mods.Reject, "unsafe path"):
+                check(zipped({"mod.json": text, "Main.cs": b"", name: b""}))
+
+    def test_zip64_extra_field_with_low_extract_version_never_aborts_scan(self):
+        world = example_world()
+        world.repo(109, 59, "craft/Zip64")
+        text = json.dumps(manifest("zip64")).encode()
+        raw = bytearray(zipped({"mod.json": text, "Main.cs": b"// ok"}))
+        cd = raw.find(b"PK\x01\x02")
+        fname_len, extra_len = struct.unpack_from("<HH", raw, cd + 28)
+        struct.pack_into("<H", raw, cd + 30, extra_len + 12)
+        struct.pack_into("<L", raw, cd + 42, 0xFFFFFFFF)
+        pos = cd + 46 + fname_len + extra_len
+        raw[pos:pos] = struct.pack("<HHQ", 1, 8, (1 << 64) - 1)
+        eocd = raw.rfind(b"PK\x05\x06")
+        struct.pack_into("<L", raw, eocd + 12, struct.unpack_from("<L", raw, eocd + 12)[0] + 12)
+        world.publish(109, manifest("zip64"), package=bytes(raw))
+        catalogue, _, report = world.scan()
+        self.assertEqual(listed(catalogue), [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+        self.assertIn("ZIP64", found(report, 109, "zip64")[0][1])
+        # A fake EOCD signature inside a trailing ZIP comment causes Python and .NET to disagree: reject it.
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("mod.json", text)
+            archive.writestr("Main.cs", b"// ok")
+            archive.comment = b"PK\x05\x06" + b"\0" * 18 + b"trailing"
+        meta = mods.listing_meta(manifest("zip64"), "zip64", "1.0.0")
+        with self.assertRaisesRegex(mods.Reject, "entries"):
+            mods.inspect_package(buf.getvalue(), "zip64", "1.0.0", meta, "script", False, "zip64.dll")
+
+    def test_all_entries_are_verified_for_bombs_corruption_and_header_agreement(self):
+        import tracemalloc
+        text = json.dumps(manifest()).encode()
+        meta = mods.listing_meta(manifest(), "orchard", "1.0.0")
+        check = lambda data: mods.inspect_package(data, "orchard", "1.0.0", meta, "script", False, "orchard.dll")
+        # Streaming-written ZIP (with data descriptor bit 3) must still pass.
+        streamed = io.BytesIO()
+        with zipfile.ZipFile(streamed, "w", zipfile.ZIP_DEFLATED) as archive:
+            with archive.open("mod.json", "w") as out:
+                out.write(text)
+            with archive.open("Main.cs", "w") as out:
+                out.write(b"// streamed")
+        check(streamed.getvalue())
+        # Non-DLL 70 MiB understated bomb is rejected immediately with bounded memory.
+        big = zipfile.ZipInfo("data.bin", (2026, 1, 1, 0, 0, 0))
+        big.compress_type = zipfile.ZIP_DEFLATED
+        bomb = bytearray(zipped({"mod.json": text, "Main.cs": b"// ok", big: b"\0" * (70 << 20)}))
+        cd_at, lfh_at = bomb.rfind(b"PK\x01\x02"), bomb.rfind(b"PK\x03\x04")
+        struct.pack_into("<L", bomb, cd_at + 24, 1)
+        struct.pack_into("<L", bomb, lfh_at + 22, 1)
+        tracemalloc.start()
+        with self.assertRaisesRegex(mods.Reject, "larger than declared"):
+            check(bytes(bomb))
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        self.assertLess(peak, 4 << 20)
+        # Corrupted script entry (damaged CRC) is rejected.
+        corrupt = bytearray(zipped({"mod.json": text, "Main.cs": b"// valid script"}))
+        cd_at, lfh_at = corrupt.rfind(b"PK\x01\x02"), corrupt.rfind(b"PK\x03\x04")
+        corrupt[cd_at + 16] ^= 0xFF
+        corrupt[lfh_at + 14] ^= 0xFF
+        with self.assertRaisesRegex(mods.Reject, "corrupted"):
+            check(bytes(corrupt))
+        # Mismatched LFH/CD file name is rejected.
+        mismatch = bytearray(zipped({"mod.json": text, "Main.cs": b"// ok"}))
+        lfh_at = mismatch.rfind(b"PK\x03\x04")
+        mismatch[lfh_at + 30:lfh_at + 37] = b"Fake.cs"
+        with self.assertRaisesRegex(mods.Reject, "mismatched header"):
+            check(bytes(mismatch))
+
+    def test_windows_unsafe_paths_and_nonregular_modes_are_rejected(self):
+        text = json.dumps(manifest()).encode()
+        meta = mods.listing_meta(manifest(), "orchard", "1.0.0")
+        check = lambda data: mods.inspect_package(data, "orchard", "1.0.0", meta, "script", False, "orchard.dll")
+        for bad_name in ("nul.cs", "sub/CON.txt", "aux", "COM1.json", "bad<x>.cs", "bad?x.cs", "bad*x.cs"):
+            with self.subTest(bad_name=bad_name), self.assertRaisesRegex(mods.Reject, "unsafe path"):
+                check(zipped({"mod.json": text, "Main.cs": b"", bad_name: b""}))
+        for bad_asm in ("con.dll", "a?b.dll", "a|b.dll"):
+            with self.subTest(bad_asm=bad_asm), self.assertRaisesRegex(mods.Reject, "assembly"):
+                mods.assembly_of({"assembly": bad_asm}, "orchard")
+        fifo = zipfile.ZipInfo("pipe.txt", (2026, 1, 1, 0, 0, 0))
+        fifo.external_attr = 0o010644 << 16
+        with self.assertRaisesRegex(mods.Reject, "links are not accepted"):
+            check(zipped({"mod.json": text, "Main.cs": b"", fifo: b""}))
+
+    def test_managed_dll_structural_checks(self):
+        self.assertTrue(mods._managed(managed_dll(pe32=True)))
+        self.assertTrue(mods._managed(managed_dll(pe32=False)))
+        for label, bad in (
+            ("not_dll", managed_dll(chars=0)),
+            ("export_table", managed_dll(export_dir=(0x2000, 40))),
+            ("native_entry", managed_dll(flags=0x11)),
+            ("short_clr", managed_dll(clr_size=16)),
+            ("short_meta", managed_dll(meta_size=4)),
+            ("zero_streams", managed_dll(streams=0)),
+            ("short_optional", managed_dll(optional_size=128)),
+        ):
+            with self.subTest(label=label):
+                self.assertFalse(mods._managed(bad))
+
+    def test_manifest_flags_leading_zeros_and_index_case_duplicates(self):
+        self.assertEqual(mods.listing_meta(manifest(enabled=False, preload=True), "orchard", "1.0.0")["id"], "orchard")
+        for bad in (manifest(enabled="false"), manifest(preload=1), manifest(Enabled=True)):
+            with self.subTest(bad=bad), self.assertRaises(mods.Reject):
+                mods.listing_meta(bad, "orchard", "1.0.0")
+        with self.assertRaisesRegex(mods.Reject, "leading zeros"):
+            mods.listing_meta(manifest(version="1.02.0"), "orchard", "1.02.0")
+        meta = mods.listing_meta(manifest(), "orchard", "1.0.0")
+        dup_case = json.dumps({"version": 1, "mods": [dict(manifest(), path="mods/orchard"),
+                                                      {"ID": "orchard", "path": "mods/orchard", "version": "1.0.0"}]})
+        with self.assertRaisesRegex(mods.Reject, "exactly once"):
+            mods.check_index(dup_case, "orchard", "1.0.0", meta)
+
+
+if __name__ == "__main__":
+    unittest.main()
