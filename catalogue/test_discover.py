@@ -511,6 +511,33 @@ class DiscoveryTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 policy(bad)
 
+    def test_loss_guard_matches_the_previous_release(self):
+        world = World()
+        for repo in (101, 102):
+            world.repo(repo, repo, f"author{repo}/Mod")
+            world.publish(repo, manifest(), release_id=repo + 100)
+            world.publish(repo, manifest(version="2.0.0"), release_id=repo + 200)
+        catalogue, state, _ = world.scan()
+        for repo in world.repos.values():
+            repo["releases"].pop(0)  # Both current versions disappeared without explanation.
+        older = policy(*[{"releaseId": i, "reason": "old version"} for i in (201, 202)])
+        with self.assertRaisesRegex(discover.RunFailed, "2 of 2 listings would disappear"):
+            world.scan(catalogue, state, older)
+        # Conversely, an excluded current asset is a deliberate loss even after opt-out.
+        for repo in world.repos.values():
+            repo["meta"]["topics"] = []
+        current = policy(*[{"assetId": row["assetId"], "reason": "withdrawn"} for row in catalogue["mods"]])
+        self.assertEqual(world.scan(catalogue, state, current)[0]["mods"], [])
+
+    def test_malformed_policy_cannot_silently_disable_exclusions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "policy.json"
+            for rules in ('{}', '""', '[null]', '[{"repositoryId":101,"mod":"orchard ","reason":"x"}]',
+                          '[{"repositoryId":101,"reason":"x"}],"exclude":[]'):
+                path.write_text('{"officialRepositoryIds":[],"allowedForkIds":[],"exclude":' + rules + '}', "utf-8")
+                with self.subTest(rules=rules), self.assertRaises(ValueError):
+                    discover.load_policy(path)
+
     def test_large_losses_need_a_human(self):
         world = World()
         for number in range(8):

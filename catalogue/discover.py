@@ -17,7 +17,7 @@ import github
 import mods
 from github import Fatal, GitHub, NotFound, TooLarge, Unavailable
 from mods import Reject
-from validate import SCHEMA, read_catalogue
+from validate import SCHEMA, check_json, read_catalogue, unique_object
 
 ROOT = Path(__file__).parent
 TOPIC = "localexile-mod"
@@ -63,18 +63,25 @@ def load_policy(path):
             raise ValueError(f"expected a positive integer, got {value!r}")
         return value
 
-    data = json.loads(Path(path).read_text("utf-8"))
+    data = json.loads(Path(path).read_text("utf-8"), object_pairs_hook=unique_object)
+    check_json(data)
+    fields = {"officialRepositoryIds", "allowedForkIds", "exclude"}
+    if not isinstance(data, dict) or set(data) != fields or not all(isinstance(data[k], list) for k in fields):
+        raise ValueError("policy must contain exactly three arrays: officialRepositoryIds, allowedForkIds, exclude")
     policy = {"official": {number(v) for v in data["officialRepositoryIds"]},
               "forks": {number(v) for v in data["allowedForkIds"]},
               "repos": {}, "mods": {}, "releaseId": {}, "assetId": {}, "sha256": {}}
     for rule in data["exclude"]:
+        if not isinstance(rule, dict):
+            raise ValueError("each exclusion must be an object")
         reason = rule.get("reason")
         keys = set(rule) - {"reason"}
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError(f"exclusion needs a reason: {rule!r}")
         if keys == {"repositoryId"}:
             policy["repos"][number(rule["repositoryId"])] = reason
-        elif keys == {"repositoryId", "mod"} and isinstance(rule["mod"], str):
+        elif (keys == {"repositoryId", "mod"} and isinstance(rule["mod"], str)
+              and mods.ID.fullmatch(rule["mod"])):
             policy["mods"][number(rule["repositoryId"]), rule["mod"]] = reason
         elif keys in ({"releaseId"}, {"assetId"}):
             policy[keys.pop()][number(next(v for k, v in rule.items() if k != "reason"))] = reason
@@ -441,7 +448,7 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
     old_rows = {(row["repositoryId"], row["id"]): row for row in (previous or {"mods": []})["mods"]}
     old_state = (state or {}).get("repos", {})
     known = sorted({repo for repo, _ in old_rows})
-    entries, fresh, retained, new_state, hidden, unconfirmed = [], [], [], {}, set(), []
+    entries, fresh, retained, new_state, unconfirmed = [], [], [], {}, []
 
     def note(repo, name, mod, version, status, reason):
         entries.append({"repositoryId": repo, "repository": name, "mod": mod, "version": version,
@@ -549,9 +556,8 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
         if pending:
             keep("GitHub could not be asked about this mod in this run; it is checked next time", only=pending,
                  shape=(name, owner))
-        # A maintainer exclusion is its own final status, and a deliberate removal is not a loss.
+        # Avoid a second status for mods already reported as excluded.
         shut = {mod for mod, _, status, _ in notes if status == "excluded"} - set(accepted)
-        hidden.update((repo, mod) for mod in shut)
         for mod in sorted(set(mine) - set(accepted) - set(pending) - shut):
             note(repo, name, mod, mine[mod]["version"], "removed", "no release of this mod qualifies any more")
         for mod, (fields, key) in accepted.items():
@@ -577,7 +583,6 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
             lower = row["repository"].lower()
             login, shape = lower.split("/")[0], (lower, row["ownerId"], row["layout"])
             if reason:
-                hidden.add(order(row))
                 note(row["repositoryId"], row["repository"], row["id"], row["version"], "excluded", reason)
             elif (logins.get(login, row["ownerId"]) != row["ownerId"] or owners.get(row["ownerId"], login) != login
                   or names.get(lower, row["repositoryId"]) != row["repositoryId"]
@@ -631,9 +636,8 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
                     for key, change, detail in changes],
         "entries": sorted(entries, key=lambda e: (e["repositoryId"], e["mod"] or "", e["version"] or "")),
     }
-    # Deliberate maintainer removals do not count as losses; everything else does.
-    lost = [key for key in old_rows if key not in new_rows and key not in hidden
-            and key[0] not in policy["repos"] and key[0] not in policy["official"] and key not in policy["mods"]]
+    # Only an exclusion of the previous listing explains its loss, not one of an older candidate.
+    lost = [key for key, old in old_rows.items() if key not in new_rows and not excluded(policy, old)]
     if not allow_drop and (len(lost) > max(5, len(old_rows) // 4) or (len(old_rows) > 1 and not rows and lost)):
         raise RunFailed(f"{len(lost)} of {len(old_rows)} listings would disappear in one run; "
                         "check the report, then rerun with --allow-drop if this is expected", report=report)
