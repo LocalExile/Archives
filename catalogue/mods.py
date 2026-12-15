@@ -22,7 +22,7 @@ ID = re.compile(SCHEMA["$defs"]["mod"]["properties"]["id"]["pattern"])
 VERSION = re.compile(SCHEMA["$defs"]["mod"]["properties"]["version"]["pattern"])
 META = ("id", "name", "author", "description", "version", "kind", "depends", "leagues",
         "compatibleClientVersions")
-FIELDS = {name.lower(): name for name in META + ("assembly", "path", "type", "settings")}
+FIELDS = {name.lower(): name for name in META + ("assembly", "path", "type", "settings", "mods")}
 NATIVE = (".exe", ".so", ".dylib", ".sys")
 HINTS = {
     "id": "use 1 to 128 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit, "
@@ -94,13 +94,20 @@ def listing_meta(manifest, mod_id, version, name="mod.json"):
     return meta
 
 
-def check_index(text, mod_id, version, meta, name="mods.json"):
-    """A collection index must list the mod once and agree with its mod.json."""
+def read_index(text, name="mods.json"):
+    """The rows of a collection index."""
     data = read_manifest(text, name)
+    check_keys(data, name)
     rows = data.get("mods")
     if type(data.get("version")) is not int or data["version"] != 1 or not isinstance(rows, list):
         raise Reject(f'{name} must be {{"version": 1, "mods": [...]}}')
-    mine = [row for row in rows if isinstance(row, dict) and row.get("id") == mod_id]
+    return rows
+
+
+def check_index(text, mod_id, version, meta, name="mods.json"):
+    """A collection index must list the mod once and agree with its mod.json."""
+    rows = read_index(text, name)
+    mine =[row for row in rows if isinstance(row, dict) and row.get("id") == mod_id]
     if len(mine) != 1:
         raise Reject(f"{name} must list {mod_id} exactly once")
     if any(key.lower() == "nativeclient" for key in mine[0]):
@@ -152,36 +159,56 @@ def _entry_count(data):
     return count
 
 
-def _managed(head):
-    """True when these first bytes of a DLL carry a .NET (CLR) header, so it is not a native library."""
+def _managed(data):
+    """True when a DLL is an IL-only .NET assembly: its CLR header and metadata are really there.
+
+    This tells a .NET library from a native one. It is not a review of what the code does.
+    """
     try:
-        pe = struct.unpack_from("<L", head, 0x3C)[0]
-        if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0":
+        pe = struct.unpack_from("<L", data, 0x3C)[0]
+        if data[:2] != b"MZ" or data[pe:pe + 4] != b"PE\0\0":
             return False
+        sections, optional_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
         optional = pe + 24
-        clr = optional + {0x10B: 96, 0x20B: 112}[struct.unpack_from("<H", head, optional)[0]] + 14 * 8
-        return all(struct.unpack_from("<LL", head, clr))
+        directories = optional + {0x10B: 96, 0x20B: 112}[struct.unpack_from("<H", data, optional)[0]]
+        if struct.unpack_from("<L", data, directories - 4)[0] < 15:
+            return False
+
+        def mapped(rva, size):
+            """File bytes behind a virtual address range, or b'' when no section holds all of it."""
+            for number in range(sections):
+                address, stored, offset = struct.unpack_from("<LLL", data, optional + optional_size + 40 * number + 12)
+                if address <= rva and rva + size <= address + stored:
+                    chunk = data[offset + rva - address:offset + rva - address + size]
+                    return chunk if len(chunk) == size else b""
+            return b""
+
+        clr = mapped(*struct.unpack_from("<L", data, directories + 14 * 8), 72)
+        if len(clr) != 72 or struct.unpack_from("<L", clr)[0] != 72 or not struct.unpack_from("<L", clr, 16)[0] & 1:
+            return False
+        return mapped(struct.unpack_from("<L", clr, 8)[0], 4) == b"BSJB"
     except (struct.error, KeyError):
         return False
 
 
 def inspect_package(data, mod_id, version, meta, kind, settings, assembly, source="mod.json at the release tag"):
     """Check a downloaded release ZIP against its tagged metadata without extracting it."""
-    if not 0 < _entry_count(data) <= MAX_FILES:
+    declared = _entry_count(data)
+    if not 0 < declared <= MAX_FILES:
         raise Reject(f"the ZIP must hold 1 to {MAX_FILES} entries")
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
         infos = archive.infolist()
     except (zipfile.BadZipFile, ValueError, NotImplementedError, OSError, struct.error) as error:
         raise Reject("the asset is not a readable ZIP archive") from error
-    if not 0 < len(infos) <= MAX_FILES:
-        raise Reject(f"the ZIP must hold 1 to {MAX_FILES} entries")
-    files, seen, total = {}, set(), 0
+    if len(infos) != declared:
+        raise Reject("the ZIP does not hold the number of entries it declares")
+    files, seen, folders, total = {}, set(), set(), 0
     for info in infos:
-        name = info.filename.replace("\\", "/")
+        name = info.filename
         parts = name.rstrip("/").split("/")
-        # Python shortens or rewrites some stored names; any such difference is ambiguous between readers.
-        if (info.orig_filename.replace("\\", "/") != name or name.startswith("/") or ":" in name
+        # Python rewrites some stored names (backslashes, NUL); any such difference is ambiguous between readers.
+        if (info.orig_filename != name or "\\" in name or name.startswith("/") or ":" in name
                 or any(part in ("", ".", "..") or part != part.rstrip(". ") for part in parts)
                 or any(ord(char) < 32 for char in name)):
             raise Reject(f"unsafe path in ZIP: {name[:80]!r}")
@@ -189,12 +216,20 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
             raise Reject(f"encrypted entries and links are not accepted: {name[:80]!r}")
         if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
             raise Reject(f"only stored or deflated ZIP entries are accepted: {name[:80]!r}")
+        if info.extract_version > 20:  # 45 marks ZIP64 fields, which ordinary tools only write for huge files
+            raise Reject(f"ZIP64 and newer ZIP features are not accepted: {name[:80]!r}")
         if "/".join(parts).lower() in seen:
             raise Reject(f"duplicate path in ZIP: {name[:80]!r}")
         seen.add("/".join(parts).lower())
+        folders.update("/".join(parts[:depth]).lower() for depth in range(1, len(parts)))
+        if parts[0].lower() == "client":
+            raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
         total += info.file_size
         if not name.endswith("/"):
             files[name] = info
+    clash = next((name for name in files if name.lower() in folders), None)
+    if clash:
+        raise Reject(f"a file and a folder share one name in the ZIP: {clash[:80]!r}")
     if total > MAX_ZIP:
         raise Reject("the ZIP unpacks to more than 64 MiB")
     if "mod.json" not in files:
@@ -222,15 +257,16 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         raise Reject(f"mod.json in the ZIP differs from {source}: " + ", ".join(different))
     for name in files:
         low = name.lower()
-        if low.startswith("client/") or low.endswith(".client.dll"):
+        if low.endswith(".client.dll"):
             raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
-        if low.endswith(NATIVE) or low.endswith(".dll") and not _managed(head(name, 1024)):
+        # Reading a whole DLL is bounded: declared sizes were added up against the 64 MiB limit above.
+        if low.endswith(NATIVE) or low.endswith(".dll") and not _managed(head(name, MAX_ZIP)):
             raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
     top = [name for name in files if "/" not in name]
     if kind == "project":
         if assembly not in top:
             raise Reject(f"the repository has a server project (.csproj), so the ZIP must contain the built "
-                         f"{assembly} at its top level, with exactly that name (case matters)")
+                         f"{assembly[:80]} at its top level, with exactly that name (case matters)")
     elif not any(name.lower().endswith(".cs") for name in top) or \
             any(name.lower().endswith((".dll", ".csproj")) for name in files):
         raise Reject("the repository holds loose scripts, so the ZIP must contain the .cs files at its top "

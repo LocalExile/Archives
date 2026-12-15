@@ -57,6 +57,9 @@ def transport(url, headers, limit, timeout=30, deadline=180):
                 break
             chunks.append(chunk)
             size += len(chunk)
+        expected = head.get("content-length", "")
+        if status == 200 and expected.isdigit() and size < min(want, int(expected)):
+            raise http.client.IncompleteRead(b"")  # a cut-off body must never pass for the whole file
         return status, head, b"".join(chunks)
 
 
@@ -67,6 +70,13 @@ class GitHub:
         self.max_requests, self.max_wait = max_requests, max_wait
         self.requests = self.waited = 0
         self.down = None  # set once the run should stop asking GitHub
+
+    @property
+    def exhausted(self):
+        """Why no further request can be answered in this run, or None."""
+        if self.requests >= self.max_requests:
+            return "the request budget for this run was used up"
+        return self.down
 
     def _stop(self, reason):
         self.down = reason

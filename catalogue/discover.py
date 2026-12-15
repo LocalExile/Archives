@@ -164,7 +164,16 @@ def releases_of(gh, base, notes):
             raise Unavailable("the release list could not be read") from error
         if not isinstance(batch, list):
             raise Unavailable("GitHub returned an unexpected release list")
-        found += [item for item in batch if isinstance(item, dict)]
+        for item in batch:
+            assets = item.get("assets") if isinstance(item, dict) else None
+            # An incomplete record is GitHub's problem, never evidence against the author.
+            if (not isinstance(assets, list) or type(item.get("id")) is not int
+                    or not isinstance(item.get("tag_name"), str)
+                    or type(item.get("draft")) is not bool or type(item.get("prerelease")) is not bool
+                    or not all(isinstance(a, dict) and type(a.get("id")) is int and isinstance(a.get("name"), str)
+                               for a in assets)):
+                raise Unavailable("GitHub returned an incomplete release record")
+        found += batch
         if len(batch) < 50:
             return found
     notes.append((None, None, "note", "only the newest 1000 releases were examined"))
@@ -182,21 +191,23 @@ def tag_commit(gh, base, tag):
 
 def download(gh, base, asset, limit, what):
     try:
-        return gh.get(f"{base}/releases/assets/{asset['id']}", accept=github.BINARY, limit=limit, download=True)
+        data = gh.get(f"{base}/releases/assets/{asset['id']}", accept=github.BINARY, limit=limit, download=True)
     except NotFound as error:
         # The release list just named this asset, so a 404 is a hiccup, not a verdict to remember.
         raise Unavailable(f"{what} could not be downloaded") from error
     except TooLarge as error:
         raise Reject(f"{what} is larger than allowed") from error
+    if type(asset.get("size")) is int and len(data) != asset["size"]:
+        raise Unavailable(f"{what} arrived incomplete")  # a cut-off download is not a bad package
+    return data
 
 
 def check_release(gh, base, layout, mod_id, version, release, policy, known, old_rejects, rejects):
     """Return (row fields, cache key) for one release, or raise Reject with the reason."""
     tag, zip_name = release["tag_name"], f"{mod_id}-{version}.zip"
-    assets = [a for a in release.get("assets") or []
-              if isinstance(a, dict) and type(a.get("id")) is int and a.get("state") == "uploaded"]
-    packages = [a for a in assets if a.get("name") == zip_name]
-    if type(release.get("id")) is not int or len(packages) != 1:
+    assets = [a for a in release["assets"] if a.get("state") == "uploaded"]
+    packages = [a for a in assets if a["name"] == zip_name]
+    if len(packages) != 1:
         raise Reject(f"the release needs one uploaded asset named {zip_name}")
     asset = packages[0]
     for field, value in (("releaseId", release["id"]), ("assetId", asset["id"])):
@@ -204,11 +215,13 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
             raise Excluded("excluded by maintainers: " + policy[field][value])
     if type(asset.get("size")) is not int or not 0 < asset["size"] <= mods.MAX_ZIP:
         raise Reject(f"{zip_name} must be between 1 byte and 64 MiB")
-    companion = next((a for a in assets if a.get("name") == zip_name + ".sha256"), None)
+    companion = next((a for a in assets if a["name"] == zip_name + ".sha256"), None)
     commit = tag_commit(gh, base, tag)
     key = [layout, tag, commit, release["id"], asset["id"], asset["size"], asset.get("updated_at"),
            asset.get("digest"), companion and [companion["id"], companion.get("updated_at")]]
-    if known and known[0] == key:  # nothing changed since this exact release was last validated
+    # Nothing changed since this exact release was last validated, and the row really is this release.
+    if known and known[0] == key and (known[1]["version"], known[1]["releaseId"], known[1]["assetId"]) == (
+            version, release["id"], asset["id"]):
         if known[1]["sha256"] in policy["sha256"]:
             raise Excluded("excluded by maintainers: " + policy["sha256"][known[1]["sha256"]])
         return known[1], key
@@ -269,7 +282,7 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
     if moved:
         raise Unavailable(f"the tag {tag} moved during the scan")
     if verdict:
-        rejects[marker] = str(verdict)
+        rejects[marker] = str(verdict)[:500]
         raise verdict
     return fields, key
 
@@ -277,8 +290,8 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
 def evaluate(gh, meta, policy, cache):
     """Validate every mod of one repository independently.
 
-    cache is {"keys": {mod: [key, fields]}, "rejects": {key: reason}} from the previous run.
-    Returns (layout, {mod: (fields, key)}, notes, rejects, pending). notes are (mod, version,
+    cache is {"keys": {mod: [key, fields]}, "rejects": {key: reason}, "checked": {mod: time}} from
+    the previous run. Returns (layout, {mod: (fields, key)}, notes, rejects, pending). notes are (mod, version,
     status, reason). pending lists mods GitHub could not answer for in this run.
     """
     base = "/repos/" + meta["full_name"]
@@ -294,10 +307,7 @@ def evaluate(gh, meta, policy, cache):
         if single is not None:
             layout, ids = "single", [mods.read_manifest(single).get("id")]
         else:
-            data = mods.read_manifest(index, "mods.json")
-            rows = data.get("mods")
-            if type(data.get("version")) is not int or data["version"] != 1 or not isinstance(rows, list):
-                raise Reject('mods.json must be {"version": 1, "mods": [...]}')
+            rows = mods.read_index(index)
             if len(rows) > MAX_COLLECTION:
                 raise Reject(f"mods.json lists more than {MAX_COLLECTION} mods")
             layout, ids = "collection", [row.get("id") if isinstance(row, dict) else None for row in rows]
@@ -319,11 +329,13 @@ def evaluate(gh, meta, policy, cache):
         if match and match[1] in candidates and not release.get("draft") and not release.get("prerelease"):
             order = tuple(int(part) for part in match[2].split("."))
             candidates[match[1]].append((order, match[2], release))
-    # New work first: a mod already validated costs one request, so it can wait for a later run.
-    for mod_id in sorted(valid, key=lambda m: bool((cache["keys"].get(m) or [None])[0])):
-        if pending:
-            pending.append(mod_id)
-            continue
+    # Never checked first, then least recently checked, so a short budget reaches every mod in turn.
+    order = sorted(valid, key=lambda m: (cache.get("checked", {}).get(m, ""), m))
+    for at, mod_id in enumerate(order):
+        if gh.exhausted:
+            notes.append((None, None, "note", f"stopped early: {gh.exhausted}"))
+            pending += order[at:]
+            break
         if (meta["id"], mod_id) in policy["mods"]:
             notes.append((mod_id, None, "excluded",
                           "excluded by maintainers: " + policy["mods"][meta["id"], mod_id]))
@@ -346,9 +358,9 @@ def evaluate(gh, meta, policy, cache):
                     notes.append((mod_id, None, "skipped", f"the {MAX_TRIES} newest releases did not qualify; "
                                   "older releases were not examined"))
         except Unavailable as error:
-            # Keep what was finished; the rest of this repository waits for the next run.
+            # No answer for this mod in this run. Its earlier listing is kept and the others go on.
             notes = [n for n in notes if n[0] != mod_id]
-            notes.append((None, None, "note", f"stopped early: {error}"))
+            notes.append((None, None, "note", f"{mod_id} could not be checked: {error}"))
             pending.append(mod_id)
     return layout, accepted, notes, rejects, pending
 
@@ -409,11 +421,11 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
     old_rows = {(row["repositoryId"], row["id"]): row for row in (previous or {"mods": []})["mods"]}
     old_state = (state or {}).get("repos", {})
     known = sorted({repo for repo, _ in old_rows})
-    entries, fresh, retained, new_state = [], [], [], {}
+    entries, fresh, retained, new_state, hidden, unconfirmed = [], [], [], {}, set(), []
 
     def note(repo, name, mod, version, status, reason):
         entries.append({"repositoryId": repo, "repository": name, "mod": mod, "version": version,
-                        "status": status, "reason": reason})
+                        "status": status, "reason": str(reason)[:500]})
 
     found, search_detail = set(), "offline"
     if not offline:
@@ -430,32 +442,41 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
         if search_detail and not known:
             raise RunFailed(f"topic search failed and there is no earlier snapshot to keep: {search_detail}")
 
-    # Least recently attempted first (new repositories before all), so no repository starves the others.
+    # Least recently served first (new repositories before all), so no repository starves the others.
+    # triedUtc only moves when a run got somewhere with the repository, not when the budget ran out on it.
     def turn(repo):
-        memory = old_state.get(str(repo), {})
-        return memory.get("triedUtc") or memory.get("lastOkUtc") or "", repo
+        return old_state.get(str(repo), {}).get("triedUtc") or "", repo
 
     for repo in sorted(set(known) | found, key=turn):
         mine = {mod: row for (owner_repo, mod), row in old_rows.items() if owner_repo == repo}
         memory = old_state.get(str(repo), {})
         name = next(iter(mine.values()))["repository"] if mine else None
-        last = memory.get("lastOkUtc") or (previous or {}).get("generatedUtc", stamp)
+        checked = memory.get("checked", {})
 
-        def keep(reason, only=None, misses=None):
-            """Carry this repository's previous listings (or just the mods in only) forward unchanged."""
-            age = now - datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc)
+        def seen(mod):
+            """When this listing was last fully validated."""
+            return checked.get(mod) or (previous or {}).get("generatedUtc", stamp)
+
+        def keep(reason, only=None, misses=None, contacted=True, shape=None):
+            """Carry this repository's previous listings (or just the mods in only) forward.
+
+            shape is the repository's confirmed (name, owner, layout), so kept rows agree with fresh ones.
+            """
+            unconfirmed.append(repo)
             for mod, row in sorted(mine.items()):
                 if only is not None and mod not in only:
                     continue
+                age = now - datetime.strptime(seen(mod), STAMP).replace(tzinfo=timezone.utc)
                 if not offline and age > timedelta(days=RETAIN_DAYS):
                     note(repo, name, mod, row["version"], "removed",
                          f"not confirmed for more than {RETAIN_DAYS} days: {reason}")
                 else:
-                    retained.append((row, reason))
+                    retained.append((dict(row, **dict(zip(("repository", "ownerId", "layout"), shape or ()))), reason))
             for mod in sorted(set(only or ()) - set(mine)) or ([None] if not mine else []):
                 note(repo, name, mod, None, "deferred", reason)
             if only is None:
-                new_state[str(repo)] = dict(memory, lastOkUtc=last, triedUtc=stamp,
+                new_state[str(repo)] = dict(memory, checked={**checked, **{mod: seen(mod) for mod in mine}},
+                                            triedUtc=stamp if contacted else memory.get("triedUtc"),
                                             misses=memory.get("misses", 0) if misses is None else misses)
 
         if repo in policy["repos"] or repo in policy["official"]:
@@ -465,6 +486,9 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
         if offline:
             keep("restored from the earlier snapshot without contacting GitHub")
             continue
+        if gh.exhausted:  # not contacted, so it keeps its place at the front of the next run
+            keep(f"not checked in this run: {gh.exhausted}", contacted=False)
+            continue
         try:
             meta = gh.json(f"/repositories/{repo}")
             if not isinstance(meta, dict) or meta.get("id") != repo:
@@ -472,7 +496,7 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
             name, _, owner = identity(meta)
             gate(meta, policy)
             cache = {"keys": {mod: [memory.get("keys", {}).get(mod), mine[mod]] for mod in mine},
-                     "rejects": memory.get("rejects", {})}
+                     "rejects": memory.get("rejects", {}), "checked": checked}
             layout, accepted, notes, rejects, pending = evaluate(gh, meta, policy, cache)
         except NotFound:
             misses = memory.get("misses", 0) + 1
@@ -483,28 +507,38 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
             continue
         except (Unavailable, TooLarge, KeyError, TypeError, AttributeError, ValueError) as error:
             # Malformed GitHub data is treated like an outage: keep what was already validated.
-            keep(f"GitHub could not be read ({str(error) or type(error).__name__}); the earlier listing is kept")
+            keep(f"GitHub could not be read ({str(error) or type(error).__name__}); the earlier listing is kept",
+                 contacted=not gh.exhausted)
             continue
         except Skip as error:
             note(repo, name, None, None, "removed" if mine else "skipped", f"{error.status}: {error}")
+            new_state[str(repo)] = {"triedUtc": stamp, "misses": 0}  # takes its turn like any other repository
             continue
         for mod, version, status, reason in notes:
             if status != "accepted":
                 note(repo, name, mod, version, status, reason)
         if pending:
-            keep("GitHub could not be asked about this mod in this run; it is checked next time", only=pending)
-        for mod in sorted(set(mine) - set(accepted) - set(pending)):
+            keep("GitHub could not be asked about this mod in this run; it is checked next time", only=pending,
+                 shape=(name, owner, layout))
+        # A maintainer exclusion is its own final status, and a deliberate removal is not a loss.
+        shut = {mod for mod, _, status, _ in notes if status == "excluded"} - set(accepted)
+        hidden.update((repo, mod) for mod in shut)
+        for mod in sorted(set(mine) - set(accepted) - set(pending) - shut):
             note(repo, name, mod, mine[mod]["version"], "removed", "no release of this mod qualifies any more")
         for mod, (fields, key) in accepted.items():
             fresh.append((row_of(name, repo, owner, layout, fields), "qualifies"))
         keys = {mod: key for mod, (fields, key) in accepted.items()}
         keys.update({mod: memory["keys"][mod] for mod in pending if mod in memory.get("keys", {})})
-        new_state[str(repo)] = {"lastOkUtc": last if pending else stamp, "triedUtc": stamp, "misses": 0,
-                                "rejects": dict(memory.get("rejects", {}), **rejects) if pending else rejects,
-                                "keys": keys}
+        done = {n[0] for n in notes if n[0] and mods.ID.match(n[0])} - set(pending)
+        waiting = {mod: seen(mod) for mod in pending if mod in mine or mod in checked}
+        merged = dict(memory.get("rejects", {}), **rejects) if pending else rejects
+        served = done or not pending or not gh.exhausted
+        new_state[str(repo)] = {"triedUtc": stamp if served else memory.get("triedUtc"), "misses": 0, "keys": keys,
+                                "checked": {**waiting, **{mod: stamp for mod in done}},
+                                "rejects": dict(list(merged.items())[-3 * MAX_COLLECTION:])}
 
     # Fresh answers win. A kept listing that now contradicts one is dropped, not published.
-    rows, logins, owners, names, repos, releases, assets, hidden = [], {}, {}, {}, {}, set(), set(), set()
+    rows, logins, owners, names, repos, releases, assets = [], {}, {}, {}, {}, set(), set()
     order = lambda row: (row["repositoryId"], row["id"])
     for source, group in (("accepted", fresh), ("retained", retained)):
         for row, why in sorted(group, key=lambda pair: order(pair[0])):
@@ -557,12 +591,12 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
         raise RunFailed(f"{len(lost)} of {len(old_rows)} listings would disappear in one run; "
                         "check the report, then rerun with --allow-drop if this is expected")
 
-    waiting = sum(e["status"] in ("retained", "deferred") for e in entries)
-    status = "offline" if offline else "degraded" if search_detail or waiting else "ok"
+    # "ok" means every repository gave a complete, fresh answer in this run.
+    status = "offline" if offline else "degraded" if search_detail or unconfirmed else "ok"
     full = stamp if status == "ok" else (state or {}).get("lastFullSuccessUtc")
     counts = {name: sum(e["status"] == name for e in entries)
               for name in ("accepted", "retained", "skipped", "excluded", "removed", "deferred")}
-    spent = gh and (gh.down or (gh.requests >= gh.max_requests and "the request budget for this run was used up"))
+    spent = gh and gh.exhausted
     report = {
         "version": 1, "generatedUtc": stamp, "status": status, "listed": len(rows),
         "search": {"complete": not search_detail, "found": len(found), "detail": search_detail},
@@ -628,14 +662,16 @@ def write(folder, files):
 def usable_state(state, text):
     """state.json is a disposable cache: use it only when it is well formed and belongs to this catalogue."""
     try:
-        if state["catalogueSha256"] != hashlib.sha256(text.encode()).hexdigest():
+        if state["version"] != 1 or state["catalogueSha256"] != hashlib.sha256(text.encode()).hexdigest():
             return None  # for example a write interrupted between the two files
-        for stamp in [state["lastFullSuccessUtc"]] + [m.get(k) for m in state["repos"].values()
-                                                       for k in ("lastOkUtc", "triedUtc")]:
+        for stamp in [state["lastFullSuccessUtc"]] + [m.get("triedUtc") for m in state["repos"].values()]:
             if stamp is not None:
                 datetime.strptime(stamp, STAMP)
         for memory in state["repos"].values():
-            if (type(memory.get("misses", 0)) is not int or not isinstance(memory.get("keys", {}), dict)
+            for stamp in memory.get("checked", {}).values():
+                datetime.strptime(stamp, STAMP)
+            if (type(memory.get("misses", 0)) is not int or not 0 <= memory.get("misses", 0) <= GONE_RUNS
+                    or not all(isinstance(key, list) and len(key) == 9 for key in memory.get("keys", {}).values())
                     or not all(isinstance(v, str) for v in memory.get("rejects", {}).values())):
                 return None
         return state
@@ -668,6 +704,7 @@ def token():
 def command_run(args):
     now = datetime.now(timezone.utc).replace(microsecond=0)
     gh = None if args.offline else GitHub(token(), max_requests=args.max_requests)
+    prefix = "dry-run-" if args.dry_run else ""
     try:
         policy = load_policy(args.policy)
         previous, state = load_previous(args.previous)
@@ -675,12 +712,11 @@ def command_run(args):
                                        bootstrap=args.bootstrap, allow_drop=args.allow_drop)
     except (RunFailed, Fatal, ValueError, KeyError, TypeError, AttributeError, OSError) as error:
         message = f"Discovery failed at {now.strftime(STAMP)}. The previous snapshot was left unchanged.\n\n{error}\n"
-        write(args.out, [("last-failure.md", message)])
+        write(args.out, [(prefix + "last-failure.md", message)])
         sys.exit("Discovery failed: " + str(error))
-    prefix = "dry-run-" if args.dry_run else ""
     files = [(prefix + "report.json", dump(report)), (prefix + "report.md", markdown(report)),
              (prefix + "catalogue.json", dump(catalogue))]
-    # state.json first and catalogue.json last: a half-finished write is detected by their timestamps.
+    # state.json first and catalogue.json last: a half-finished write is detected by the digest in state.json.
     write(args.out, files if args.dry_run else [("state.json", dump(state))] + files)
     if not args.dry_run:
         (args.out / "last-failure.md").unlink(missing_ok=True)
@@ -739,6 +775,12 @@ def check_local(folder, package):
     try:
         if not folder.is_dir():
             raise Reject(f"--local takes the folder that contains mod.json; {folder} is not a folder")
+        folder = folder.resolve()  # so "." inside mods/<id> still finds the collection's mods.json
+
+        def text_of(path):
+            if path.stat().st_size > mods.MAX_MANIFEST:
+                raise Reject(f"{path.name} is larger than 1 MiB")
+            return path.read_text("utf-8-sig")
         files = [p.name for p in folder.iterdir() if p.is_file()]
         folders = [p.name for p in folder.iterdir() if p.is_dir()]
         if "mod.json" not in files:
@@ -749,7 +791,7 @@ def check_local(folder, package):
             raise Reject("the folder has both mod.json and mods.json; keep one layout")
         if "Server" not in folders and any(name.lower() == "server" for name in folders):
             raise Reject("rename the scripts folder to exactly Server (GitHub is case-sensitive)")
-        manifest = mods.read_manifest((folder / "mod.json").read_text("utf-8-sig"))
+        manifest = mods.read_manifest(text_of(folder / "mod.json"))
         mod_id, version = manifest.get("id"), manifest.get("version")
         if not isinstance(mod_id, str) or not mods.ID.match(mod_id):
             raise Reject("id: " + mods.HINTS["id"])
@@ -765,15 +807,15 @@ def check_local(folder, package):
         if folder.parent.name == "mods" and index.is_file():
             if folder.name != mod_id:
                 raise Reject(f"the folder must be named mods/{mod_id} to match the mod's id")
-            mods.check_index(index.read_text("utf-8-sig"), mod_id, version, meta)
+            mods.check_index(text_of(index), mod_id, version, meta)
             print("mods.json lists this mod and agrees with its mod.json")
         print(f"Tag the release commit {mod_id}-v{version} and attach {mod_id}-{version}.zip")
         if package:
-            data = package.read_bytes()
             if package.name != f"{mod_id}-{version}.zip":
                 raise Reject(f"the ZIP must be named {mod_id}-{version}.zip")
-            if not 0 < len(data) <= mods.MAX_ZIP:
+            if not 0 < package.stat().st_size <= mods.MAX_ZIP:
                 raise Reject("the ZIP must be between 1 byte and 64 MiB")
+            data = package.read_bytes()
             mods.inspect_package(data, mod_id, version, meta, kind, settings,
                                  mods.assembly_of(manifest, mod_id), "mod.json in the mod folder")
             print(f"{package.name} is valid. SHA-256 {hashlib.sha256(data).hexdigest()}")
