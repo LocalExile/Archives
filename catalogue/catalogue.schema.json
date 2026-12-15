@@ -29,10 +29,10 @@
         "kind": { "enum": ["feature", "script"] },
         "type": { "enum": ["script", "project"] },
         "settings": { "type": "boolean" },
-        "depends": { "type": "array", "uniqueItems": true, "maxItems": 128, "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}(?![\\s\\S])" } },
+        "depends": { "type": "array", "maxItems": 128, "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}(?![\\s\\S])" } },
         "leagues": { "enum": ["all", "listed"] },
         "compatibleClientVersions": {
-          "type": "array", "minItems": 1, "uniqueItems": true, "maxItems": 64,
+          "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
           "items": { "type": "string", "maxLength": 128, "pattern": "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(-[A-Za-z0-9.-]+)?(?![\\s\\S])" }
         },
         "releaseId": { "$ref": "#/$defs/number" },

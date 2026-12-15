@@ -41,9 +41,21 @@ def check_json(value, depth=0):
 
 
 def read_catalogue(text):
-    data = json.loads(text, object_pairs_hook=unique_object,
-                      parse_constant=invalid_constant)
+    try:
+        data = json.loads(text, object_pairs_hook=unique_object,
+                          parse_constant=invalid_constant)
+    except RecursionError as error:
+        raise ValueError("maximum nesting depth is 64") from error
     check_json(data)
+    # Bound array lengths before jsonschema uniqueItems can fall back to O(n^2) comparisons.
+    if isinstance(data, dict) and isinstance(data.get("mods"), list):
+        if len(data["mods"]) > 10000:
+            raise ValueError("$.mods: exceeds 10000 listings")
+        for index, mod in enumerate(data["mods"]):
+            if isinstance(mod, dict):
+                for field, limit in (("depends", 128), ("compatibleClientVersions", 64)):
+                    if isinstance(mod.get(field), list) and len(mod[field]) > limit:
+                        raise ValueError(f"mods[{index}].{field}: exceeds {limit} items")
     error = next(VALIDATOR.iter_errors(data), None)
     if error:
         raise ValueError(f"{error.json_path}: {error.message[:240]}")

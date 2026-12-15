@@ -94,3 +94,18 @@ class CatalogueTests(unittest.TestCase):
         data["mods"][0]["categories"] = ["Gameplay"]
         data["mods"][0]["id"] = "a.b"
         self.assertEqual(len(read_catalogue(json.dumps(data))["mods"]), 3)
+
+    def test_array_bounds_and_extreme_nesting(self):
+        data = load("catalogue.json")
+        for field in ("depends", "compatibleClientVersions"):
+            case = json.loads(json.dumps(data))
+            case["mods"][0][field] = [{"a": i} for i in range(2000)]
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                read_catalogue(json.dumps(case))
+        over_limit = json.loads(json.dumps(data))
+        over_limit["mods"] = [data["mods"][0]] * 10001
+        with self.assertRaises(ValueError):
+            read_catalogue(json.dumps(over_limit))
+        raw = (EXAMPLES / "catalogue.json").read_text("utf-8")
+        with self.assertRaises(ValueError):
+            read_catalogue('{"extra":' + "[" * 10000 + "]" * 10000 + "," + raw[1:])
