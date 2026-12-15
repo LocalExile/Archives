@@ -48,7 +48,11 @@
       ],
       "releaseId": 202,
       "assetId": 302,
-      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "publishedUtc": "2026-12-12T12:00:00Z",
+      "zipBytes": 4096,
+      "downloadCount": 42,
+      "notes": "Initial winter league release."
     },
     {
       "repository": "sample-team/Seasons",
