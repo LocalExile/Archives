@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import re
+import struct
 import tempfile
 import unittest
 import zipfile
@@ -34,6 +35,16 @@ def zipped(files):
         for name, data in files.items():
             archive.writestr(name if isinstance(name, zipfile.ZipInfo) else zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), data)
     return buffer.getvalue()
+
+
+def managed_dll():
+    """The smallest header that reads as a .NET assembly."""
+    head = bytearray(512)
+    head[:2], head[0x80:0x84] = b"MZ", b"PE\0\0"
+    struct.pack_into("<L", head, 0x3C, 0x80)
+    struct.pack_into("<H", head, 0x98, 0x20B)
+    struct.pack_into("<LL", head, 0x98 + 112 + 14 * 8, 0x2000, 72)
+    return bytes(head)
 
 
 def reply(data, status=200, **headers):
@@ -69,13 +80,13 @@ class World:
         repo, mod_id, version = self.repos[repo_id], manifest["id"], manifest["version"]
         text = json.dumps(manifest).encode()
         source = {"Server/Main.cs": b"// script"} if kind == "script" else {"Server/Mod.csproj": b"<Project/>"}
-        built = {"Main.cs": b"// script"} if kind == "script" else {mod_id + ".dll": b"MZ"}
+        built = {"Main.cs": b"// script"} if kind == "script" else {mod_id + ".dll": managed_dll()}
         if settings:
             source["settings.json"] = built["settings.json"] = b"{}"
         files = {folder + name: data for name, data in {"mod.json": text, **(source if tree is None else tree)}.items()}
         if folder:
             row = {**manifest, "path": "mods/" + mod_id, "type": kind, "settings": settings, **(index_row or {})}
-            repo["index"] = [r for r in repo["index"] if r["id"] != mod_id] + [row]
+            repo["index"] = [r for r in repo["index"] if r["id"] != mod_id or "nativeClient" in r] + [row]
             files["mods.json"] = json.dumps({"version": 1, "mods": repo["index"]}).encode()
         tag = f"{mod_id}-v{version}"
         repo["files"][""].update(files)
@@ -288,8 +299,9 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn("rate limit", report["stopped"])
         del world.broken["/repositories/101"]
         budget = world.client(max_requests=3)
-        fourth, _, report = World.scan(world, second, state, now=NOW + timedelta(hours=2), client=budget)
+        fourth, _, report = world.scan(second, state, now=NOW + timedelta(hours=2), client=budget)
         self.assertEqual((budget.requests, listed(fourth)), (3, listed(catalogue)))
+        self.assertIn("request budget", report["stopped"])
 
     def test_renames_and_transfers_follow_the_numeric_identity(self):
         world = example_world()
@@ -307,7 +319,8 @@ class DiscoveryTests(unittest.TestCase):
         world.publish(106, manifest("fresh"))
         third, _, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1))
         self.assertNotIn(101, [row["repositoryId"] for row in third["mods"]])
-        self.assertIn("conflicts", found(report, 101, "orchard")[-1][1])
+        self.assertEqual([status for status, _ in found(report, 101, "orchard")], ["removed"])
+        self.assertIn("conflicts", found(report, 101, "orchard")[0][1])
 
     def test_repository_gate(self):
         cases = {"fork": {"fork": True}, "archived": {"archived": True}, "private": {"private": True},
@@ -350,7 +363,7 @@ class DiscoveryTests(unittest.TestCase):
             ("kind", dict(manifest=dict(bad, kind="league"))),
             ("name", dict(manifest=dict(bad, name="a\u0007b"))),
             ("disagrees with mod.json on version", dict(index_row={"version": "9.9.9"})),
-            ("disagrees with mod.json on path", dict(index_row={"path": "mods/other"})),
+            ("disagrees with mod.json on path", dict(index_row={"path": "mods/bad/"})),
             ("no server project", dict(tree={"notes.txt": b""})),
             ("differs from mod.json at the release tag", dict(package={"mod.json": json.dumps(dict(bad, name="Other")).encode(), "Main.cs": b""})),
             ("top level of the ZIP", dict(package={"bad/mod.json": packed["mod.json"], "bad/Main.cs": b""})),
@@ -360,7 +373,17 @@ class DiscoveryTests(unittest.TestCase):
             ("client-side payload", dict(package=dict(packed, **{"Client/ui.txt": b""}))),
             ("client-side payload", dict(package=dict(packed, **{"bad.Client.dll": b""}))),
             ("native binaries", dict(package=dict(packed, **{"tools/helper.exe": b""}))),
-            ("no .dll or .csproj", dict(package=dict(packed, **{"bad.dll": b""}))),
+            ("no .dll or .csproj", dict(package=dict(packed, **{"lib/bad.dll": managed_dll()}))),
+            ("native binaries", dict(package=dict(packed, **{"native.dll": b"MZ" + b"\0" * 600}))),
+            ("native binaries", dict(kind="project", package=dict(packed, **{"bad.dll": b"MZ"}))),
+            ("exactly like that", dict(manifest=dict(bad, Version="9.9.9"))),
+            ("exactly like that", dict(manifest=dict(bad, ID="other"))),
+            ("assembly must be a plain file name", dict(manifest=dict(bad, assembly="mod.json"))),
+            ("assembly must be a plain file name", dict(manifest=dict(bad, assembly="../x.dll"))),
+            ("differs from mod.json at the release tag: assembly", dict(kind="project", package={
+                "mod.json": json.dumps(dict(bad, assembly="b.dll")).encode(), "b.dll": managed_dll()})),
+            ("listed more than once", dict(index_twice=True)),
+            ("must contain the 64-character", dict(companion=b"SHA256 hash of file:\r\nnot a hash\r\n")),
             ("settings.json", dict(package=dict(packed, **{"settings.json": b"{}"}))),
             ("not a ZIP archive", dict(package=b"not a zip at all, just bytes")),
             ("does not match its published SHA-256", dict(digest="sha256:" + "0" * 64)),
@@ -368,14 +391,16 @@ class DiscoveryTests(unittest.TestCase):
             ("disagrees with the digest", dict(companion=b"1" * 64 + b"  bad-1.0.0.zip\n")),
             ("no published stable release", dict(prerelease=True)),
             ("no published stable release", dict(draft=True)),
-            ("built bad.dll", dict(kind="project", package=packed)),
+            ("built bad.dll at its top level", dict(kind="project", package=packed)),
             ("strict JSON", dict(raw=b'{"id": "bad", // comment\n}')),
         ]
         for reason, options in cases:
             world = World()
             world.repo(102, 52, "sample-team/Seasons")
             world.publish(102, good, "mods/orchard/")
-            raw = options.pop("raw", None)
+            raw, twice = options.pop("raw", None), options.pop("index_twice", False)
+            if twice:
+                world.repos[102]["index"].append({"id": "bad", "nativeClient": {}})
             world.publish(102, options.pop("manifest", bad), "mods/bad/", **options)
             if raw:
                 world.repos[102]["files"]["refs/tags/bad-v1.0.0"]["mods/bad/mod.json"] = raw
@@ -408,7 +433,7 @@ class DiscoveryTests(unittest.TestCase):
         data = world.publish(101, manifest(version="1.11.0"), digest=None, companion=b"")
         second, state, report = world.scan(catalogue, state)
         self.assertEqual(listed(second), [(101, "orchard", "1.10.0")])
-        self.assertEqual([e["status"] for e in report["entries"]], ["accepted", "skipped"])
+        self.assertEqual(sorted(e["status"] for e in report["entries"]), ["accepted", "skipped"])
         # A sha256sum-style companion file supplies the digest when GitHub recorded none.
         world.assets[world.repos[101]["releases"][0]["assets"][1]["id"]] = \
             hashlib.sha256(data).hexdigest().upper().encode() + b"  orchard-1.11.0.zip\n"
@@ -446,10 +471,14 @@ class DiscoveryTests(unittest.TestCase):
                 # The same rules apply to cached listings and to an offline restore of an old snapshot.
                 cached, _, _ = world.scan(catalogue, state, rules, now=NOW + timedelta(hours=1))
                 self.assertEqual(listed(cached), expected)
-                if "releaseId" not in rule and "assetId" not in rule:
-                    restored, _, report = discover.run(None, rules, catalogue, state, NOW, offline=True)
-                    self.assertEqual(listed(restored), expected)
-                    self.assertEqual(report["status"], "offline")
+                # Offline there is no older release to fall back to: the excluded listing just goes.
+                restored, _, report = discover.run(None, rules, catalogue, state, NOW, offline=True)
+                self.assertEqual(listed(restored), [key for key in expected if key != (101, "orchard", "1.0.0")])
+                self.assertEqual(report["status"], "offline")
+                keys = [(e["repositoryId"], e["mod"]) for e in report["entries"]]
+                self.assertEqual(len(keys), len(set(keys)))  # one final status per repository or listing
+                # Removing the rule relists the mod on the next ordinary run.
+                self.assertEqual(listed(world.scan(cached, None, now=NOW + timedelta(hours=2))[0]), listed(catalogue))
         for bad in ({"repositoryId": 1}, {"repositoryId": "1", "reason": "x"}, {"sha256": "ABC", "reason": "x"},
                     {"releaseId": 1, "assetId": 2, "reason": "x"}, {"reason": "x"}, {"repositoryId": True, "reason": "x"}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -569,13 +598,14 @@ class CommandTests(unittest.TestCase):
         world = example_world()
         code, text = self.run_cli(world, "check", "sample-team/seasons")
         self.assertEqual(code, 0, text)
-        self.assertIn("[accepted] winter 1.0.0", text)
+        self.assertIn("[ok] winter 1.0.0", text)
         self.assertIn("qualifies for discovery", text)
         world.repos[101]["meta"]["topics"] = []
         world.publish(101, manifest(version="1.1.0"), package={"mod.json": b"{}"})
         code, text = self.run_cli(world, "check", "sample-author/Orchard")
-        self.assertEqual(code, 0, text)  # the older release still qualifies; the newer one is explained
+        self.assertEqual(code, 1, text)  # the older release still qualifies, but the author must know
         self.assertIn("[skipped] orchard 1.1.0", text)
+        self.assertIn("so 1.0.0 is the version that is listed", text)
         self.assertIn("Add it to opt in", text)
         world.repos[101]["releases"].clear()
         code, text = self.run_cli(world, "check", "sample-author/Orchard")
@@ -606,14 +636,14 @@ class CommandTests(unittest.TestCase):
             self.assertIn("must be named orchard-1.0.0.zip", self.run_cli(World(), "check", "--local", str(mod), "--zip", str(wrong))[1])
             (mod / "mod.json").write_text('{"id": "Orchard"}', "utf-8")
             self.assertIn("lowercase", self.run_cli(World(), "check", "--local", str(mod))[1])
-            self.assertIn("Cannot read", self.run_cli(World(), "check", "--local", str(Path(folder, "missing")))[1])
+            self.assertIn("is not a folder", self.run_cli(World(), "check", "--local", str(Path(folder, "missing")))[1])
 
 
 class SafetyTests(unittest.TestCase):
     def test_archives_are_inspected_without_trusting_their_headers(self):
         meta = mods.listing_meta(manifest(), "orchard", "1.0.0")
         text = json.dumps(manifest()).encode()
-        check = lambda data: mods.inspect_package(data, "orchard", "1.0.0", meta, "script", False)
+        check = lambda data: mods.inspect_package(data, "orchard", "1.0.0", meta, "script", False, "orchard.dll")
         check(zipped({"mod.json": text, "Main.cs": b"", "data/": b"", "data/a.txt": b"x"}))
         many = zipped({"mod.json": text, **{f"f{n}.cs": b"" for n in range(mods.MAX_FILES)}})
         bomb = zipped({"mod.json": text, "Main.cs": b"", "big.bin": b"\0" * (mods.MAX_ZIP + 1)})
@@ -676,3 +706,208 @@ class SafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    """One case per defect found in review of the first implementation."""
+
+    def test_archive_tricks(self):
+        meta = mods.listing_meta(manifest(), "orchard", "1.0.0")
+        text = json.dumps(manifest()).encode()
+        check = lambda data: mods.inspect_package(data, "orchard", "1.0.0", meta, "script", False, "orchard.dll")
+        for method in (zipfile.ZIP_LZMA, zipfile.ZIP_BZIP2):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w", method) as archive:
+                archive.writestr("mod.json", text)
+                archive.writestr("Main.cs", b"")
+            with self.subTest(method=method), self.assertRaisesRegex(mods.Reject, "stored or deflated"):
+                check(buffer.getvalue())
+        lying = bytearray(zipped({"mod.json": text, **{f"f{n}.cs": b"" for n in range(mods.MAX_FILES)}}))
+        lying[-14:-12] = lying[-12:-10] = (5).to_bytes(2, "little")  # end record claims five entries
+        with self.assertRaisesRegex(mods.Reject, "entries"):
+            check(bytes(lying))
+        for name in ("trailing./a.cs", "space /a.cs"):
+            with self.subTest(name=name), self.assertRaisesRegex(mods.Reject, "unsafe path"):
+                check(zipped({"mod.json": text, "Main.cs": b"", name: b""}))
+        hidden = zipped({"mod.json": text, "Main.cs": b"", "evil.cs_.txt": b""}).replace(b"evil.cs_.txt", b"evil.cs\0.txt")
+        with self.assertRaisesRegex(mods.Reject, "unsafe path"):  # readers disagree about names holding a NUL
+            check(hidden)
+        self.assertTrue(mods._managed(managed_dll()))
+        self.assertFalse(mods._managed(b"MZ" + b"\xff" * 600))
+        index = json.dumps({"version": 1, "mods": [dict(manifest(), path="mods/orchard")] * 2})
+        with self.assertRaisesRegex(mods.Reject, "exactly once"):
+            mods.check_index(index, "orchard", "1.0.0", meta)
+        with self.assertRaisesRegex(mods.Reject, '"version": 1'):
+            mods.check_index(index.replace('"version": 1', '"version": 2', 1), "orchard", "1.0.0", meta)
+
+    def test_layout_change_is_revalidated_not_served_from_cache(self):
+        world = example_world()
+        catalogue, state, _ = world.scan()
+        files = world.repos[101]["files"][""]
+        del files["mod.json"]
+        files["mods.json"] = json.dumps({"version": 1, "mods": [dict(manifest(), path="mods/orchard")]}).encode()
+        second, _, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1))
+        self.assertNotIn(101, [row["repositoryId"] for row in second["mods"]])
+        self.assertIn("missing at tag", found(report, 101, "orchard")[0][1])
+
+    def test_hiccups_are_not_remembered_or_read_as_verdicts(self):
+        world = example_world()
+        catalogue, state, _ = world.scan()
+        world.publish(101, manifest(version="1.1.0"), release_id=211, asset_id=311)
+        # The new ZIP 404s once: 1.0.0 stays, nothing is cached against 1.1.0, and the next run lists it.
+        world.broken["/releases/assets/311"] = [reply({}, 404)]
+        second, state2, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1))
+        self.assertEqual((listed(second)[0], found(report, 101, "orchard")[0][0]), ((101, "orchard", "1.0.0"), "retained"))
+        third, _, _ = world.scan(second, state2, now=NOW + timedelta(hours=2))
+        self.assertEqual(listed(third)[0], (101, "orchard", "1.1.0"))
+        # A release list that 404s, or a repository record without topics, never counts as "gone" or "opted out".
+        for part, answer in (("/Orchard/releases?", reply({}, 404)),
+                             ("/repositories/101", reply({k: v for k, v in world.repos[101]["meta"].items() if k != "topics"})),
+                             ("/repositories/101", reply(dict(world.repos[101]["meta"], private=None))),
+                             ("/repositories/101", reply(dict(world.repos[101]["meta"], id=101, owner={"id": 2 ** 63, "login": "sample-author"}))),
+                             ("/repositories/101", reply(dict(world.repos[101]["meta"], owner={"id": 51, "login": None})))):
+            world.broken = {part: answer}
+            state3 = state2
+            for hour in (3, 4, 5):
+                kept, state3, report = world.scan(second, state3, now=NOW + timedelta(hours=hour))
+                with self.subTest(part=part, hour=hour):
+                    self.assertEqual(found(report, 101, "orchard")[0][0], "retained")
+                    self.assertIn(101, [row["repositoryId"] for row in kept["mods"]])
+        # A tag that moves while it is being validated is not trusted for this run.
+        world.broken = {}
+        calls = []
+
+        def moving(url, headers, limit, real=world.__call__):
+            calls.append(url)
+            if url.endswith("/git/ref/tags/orchard-v1.1.0") and len([c for c in calls if c == url]) == 2:
+                return reply({"object": {"sha": "e" * 40}})
+            return real(url, headers, limit)
+
+        _, _, report = discover.run(GitHub(transport=moving, sleep=lambda s: None, max_requests=10000), policy(),
+                                    second, None, NOW + timedelta(hours=6))
+        self.assertEqual(found(report, 101, "orchard")[0][0], "retained")
+        self.assertIn("moved during the scan", found(report, 101)[0][1])
+
+    def test_state_is_a_disposable_cache(self):
+        world = example_world()
+        first, state1, _ = world.scan()
+        world.publish(101, manifest(version="1.1.0"))
+        second, state2, _ = world.scan(first, state1, now=NOW + timedelta(hours=1))
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "catalogue.json").write_text(discover.dump(first), "utf-8", newline="\n")
+            for text in (discover.dump(state2),                      # newer state beside an older catalogue
+                         '{"catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": "bad"}}',
+                         '{"catalogueSha256": "HASH", "lastFullSuccessUtc": "<b>", "repos": {}}',
+                         '{"catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"lastOkUtc": 5}}}',
+                         '{"catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"keys": "x"}}}',
+                         "[1]", "not json"):
+                text = text.replace("HASH", state1["catalogueSha256"])
+                (folder / "state.json").write_text(text, "utf-8")
+                with self.subTest(text=text[:60]):
+                    catalogue, state = discover.load_previous(folder)
+                    self.assertIsNone(state)
+                    self.assertEqual(listed(world.scan(catalogue, state, now=NOW + timedelta(hours=2))[0])[0], (101, "orchard", "1.1.0"))
+            (folder / "state.json").write_text(discover.dump(state1), "utf-8")
+            self.assertEqual(discover.load_previous(folder)[1], state1)
+
+    def test_request_budget_is_shared_fairly(self):
+        world = World()
+        world.repo(300, 70, "big/Collection")
+        for number in range(12):
+            world.publish(300, manifest(f"mod{number:02d}"), f"mods/mod{number:02d}/")
+        for number in range(3):
+            world.repo(400 + number, 80 + number, f"small{number}/Mod")
+            world.publish(400 + number, manifest(f"small{number}"))
+        catalogue, state, runs = None, None, 0
+        while runs < 12:
+            runs += 1
+            catalogue, state, report = world.scan(catalogue, state, now=NOW + timedelta(hours=runs), bootstrap=True,
+                                                  client=world.client(max_requests=40))
+            self.assertLessEqual(report["requests"], 40)
+            if report["status"] == "ok":
+                break
+        # Partial work is banked, small repositories are not starved, and it converges to a full scan.
+        self.assertEqual((len(catalogue["mods"]), report["status"]), (15, "ok"))
+        self.assertLess(runs, 8)
+        steady = world.client(max_requests=40)
+        self.assertEqual(world.scan(catalogue, state, now=NOW + timedelta(hours=20), client=steady)[2]["status"], "ok")
+        # A search that would eat the whole budget is cut off, and known repositories are still rechecked.
+        world.search_hook = lambda data: dict(data, total_count=5000, items=[{"id": 9000 + len(world.calls) * 100 + n} for n in range(100)])
+        limited = world.client(max_requests=40)
+        _, _, report = world.scan(catalogue, state, now=NOW + timedelta(hours=21), client=limited)
+        self.assertFalse(report["search"]["complete"])
+        self.assertGreater(report["counts"]["accepted"], 0)
+        self.assertEqual(sum("/search/" in url for url in world.calls[-limited.requests:]), 13)
+
+    def test_search_is_retried_once_and_dry_runs_leave_state_alone(self):
+        world = example_world()
+        world.broken["/search/"] = [reply({"incomplete_results": True, "total_count": 0, "items": []})]
+        self.assertEqual(world.scan()[2]["status"], "ok")
+        self.assertEqual(sum("/search/" in url for url in world.calls), 2)
+        with tempfile.TemporaryDirectory() as folder:
+            live = Path(folder, "live")
+            cli = CommandTests.run_cli
+            self.assertEqual(cli(self, world, "run", "--out", str(live), "--bootstrap")[0], 0)
+            before = {p.name: p.read_bytes() for p in live.iterdir()}
+            world.publish(101, manifest(version="1.1.0"))
+            self.assertEqual(cli(self, world, "run", "--out", str(live), "--previous", str(live), "--dry-run")[0], 0)
+            after = {p.name: p.read_bytes() for p in live.iterdir() if not p.name.startswith("dry-run-")}
+            self.assertEqual(after, before)
+            # A write interrupted after state.json but before catalogue.json is detected on the next run.
+            real = discover.os.replace
+
+            def interrupted(source, target):
+                if str(target).endswith("catalogue.json"):
+                    raise KeyboardInterrupt
+                real(source, target)
+
+            with mock.patch.object(discover.os, "replace", interrupted), self.assertRaises(KeyboardInterrupt):
+                cli(self, world, "run", "--out", str(live), "--previous", str(live))
+            catalogue, state = discover.load_previous(live)
+            self.assertEqual((listed(catalogue)[0], state), ((101, "orchard", "1.0.0"), None))
+            self.assertEqual(cli(self, world, "run", "--out", str(live), "--previous", str(live))[0], 0)
+            self.assertEqual(listed(discover.load_previous(live)[0])[0], (101, "orchard", "1.1.0"))
+
+    def test_companion_digest_files_written_by_windows_tools(self):
+        for encode in (lambda h: b"\xef\xbb\xbf" + h.encode() + b"  orchard-1.0.0.zip\r\n",
+                       lambda h: ("\ufeff" + h.upper() + "\r\n").encode("utf-16-le"),
+                       lambda h: f"SHA256 hash of orchard-1.0.0.zip:\r\n{h}\r\nCertUtil: -hashfile command completed successfully.\r\n".encode()):
+            world = World()
+            world.repo(101, 51, "sample-author/Orchard")
+            data = world.publish(101, manifest(), digest=None, companion=b"")
+            world.assets[world.repos[101]["releases"][0]["assets"][1]["id"]] = encode(hashlib.sha256(data).hexdigest())
+            with self.subTest(sample=encode("h")[:12]):
+                self.assertEqual(listed(world.scan()[0]), [(101, "orchard", "1.0.0")])
+
+    def test_local_check_matches_what_github_will_see(self):
+        cli = CommandTests.run_cli
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder, "repo")
+            mod = root / "mods" / "orchard"
+            (mod / "Server").mkdir(parents=True)
+            (mod / "Server" / "Orchard.cs").write_text("// script", "utf-8")
+            (mod / "mod.json").write_bytes((EXAMPLES / "collection/mods/orchard/mod.json").read_bytes())
+            (root / "mods.json").write_bytes((EXAMPLES / "collection/mods.json").read_bytes())
+            code, text = cli(self, World(), "check", "--local", str(mod))
+            self.assertEqual(code, 0, text)
+            self.assertIn("mods.json lists this mod and agrees", text)
+            self.assertIn("collection; run the check on each mods/<id>", cli(self, World(), "check", "--local", str(root))[1])
+            (root / "mods.json").write_text('{"mods": []}', "utf-8")
+            self.assertIn('"version": 1', cli(self, World(), "check", "--local", str(mod))[1])
+            (root / "mods.json").unlink()
+            (mod / "mods.json").write_text("{}", "utf-8")
+            self.assertIn("keep one layout", cli(self, World(), "check", "--local", str(mod))[1])
+            (mod / "mods.json").unlink()
+            (mod / "Server").rename(mod / "server-tmp")
+            (mod / "server-tmp").rename(mod / "server")
+            self.assertIn("exactly Server", cli(self, World(), "check", "--local", str(mod))[1])
+            (mod / "mod.json").rename(mod / "Mod.json")
+            self.assertIn("exactly mod.json", cli(self, World(), "check", "--local", str(mod))[1])
+            self.assertIn("is not a folder", cli(self, World(), "check", "--local", str(mod / "Mod.json"))[1])
+            # Arguments that used to be ignored silently are refused with the usage line.
+            for argv in (["check"], ["check", "a/b", "--local", str(mod)], ["check", "a/b", "--zip", "x.zip"]):
+                code, text = cli(self, World(), *argv)
+                self.assertEqual(code, 2, argv)
+            self.assertIn("not a web address", cli(self, World(), "check", "https://github.com/a/b")[1])
+            self.assertIn("policy file", cli(self, World(), "check", "a/b", "--policy", str(mod / "none.json"))[1])

@@ -78,8 +78,8 @@ class GitHub:
         for attempt in range(4):
             if self.down:
                 raise Unavailable(self.down)
-            if self.requests >= self.max_requests:
-                self._stop(f"request budget of {self.max_requests} used")
+            if self.requests >= self.max_requests:  # not latched: the caller may hold a reserve
+                raise Unavailable("the request budget for this run is used")
             self.requests += 1
             headers = {"Accept": accept, "User-Agent": "localexile-archives-discovery",
                        "X-GitHub-Api-Version": "2022-11-28"}

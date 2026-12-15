@@ -22,9 +22,11 @@ ID = re.compile(SCHEMA["$defs"]["mod"]["properties"]["id"]["pattern"])
 VERSION = re.compile(SCHEMA["$defs"]["mod"]["properties"]["version"]["pattern"])
 META = ("id", "name", "author", "description", "version", "kind", "depends", "leagues",
         "compatibleClientVersions")
+FIELDS = {name.lower(): name for name in META + ("assembly", "path", "type", "settings")}
 NATIVE = (".exe", ".so", ".dylib", ".sys")
 HINTS = {
-    "id": "use 1 to 128 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit",
+    "id": "use 1 to 128 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit, "
+          "with no '..', no trailing '.', and not a reserved Windows name such as con or nul",
     "name": "give a display name of at most 256 characters with no control characters",
     "author": "credit an author in at most 256 characters with no control characters",
     "description": "use text of at most 4096 characters",
@@ -41,6 +43,15 @@ class Reject(Exception):
     """This release or repository does not qualify. The message is written for the author."""
 
 
+def check_keys(data, name):
+    """Waypoint matches property names without regard to case, so spellings must be unambiguous."""
+    seen = set()
+    for key in data:
+        if key.lower() in seen or FIELDS.get(key.lower(), key) != key:
+            raise Reject(f"{name}: write the property {FIELDS.get(key.lower(), key)!r} exactly like that, once")
+        seen.add(key.lower())
+
+
 def read_manifest(text, name="mod.json"):
     try:
         data = json.loads(text, object_pairs_hook=unique_object, parse_constant=invalid_constant)
@@ -53,14 +64,23 @@ def read_manifest(text, name="mod.json"):
     return data
 
 
-def listing_meta(manifest, mod_id, version):
+def assembly_of(manifest, mod_id, name="mod.json"):
+    """File name of the compiled server assembly, as Waypoint will look for it."""
+    assembly = manifest.get("assembly", mod_id + ".dll")
+    if not isinstance(assembly, str) or not re.fullmatch(r"[^/\\:\x00-\x1f]+\.dll", assembly, re.I):
+        raise Reject(f"{name}: assembly must be a plain file name ending in .dll")
+    return assembly
+
+
+def listing_meta(manifest, mod_id, version, name="mod.json"):
     """Catalogue metadata from a manifest that must describe exactly this ID and version."""
     if any(key.lower() == "nativeclient" for key in manifest):
-        raise Reject("mod.json declares nativeClient; client-side mods are not listed by community discovery")
+        raise Reject(f"{name} declares nativeClient; client-side mods are not listed by community discovery")
+    check_keys(manifest, name)
     if manifest.get("id") != mod_id:
-        raise Reject(f"mod.json id must be {mod_id!r}")
+        raise Reject(f"{name} id must be {mod_id!r}")
     if manifest.get("version") != version:
-        raise Reject(f"mod.json version must be {version!r} to match the release tag")
+        raise Reject(f"{name} version must be {version!r} to match the release tag and ZIP name")
     kind = manifest.get("kind", "feature")
     meta = {"id": mod_id, "name": manifest.get("name"), "author": manifest.get("author"),
             "description": manifest.get("description", ""), "version": version,
@@ -69,8 +89,27 @@ def listing_meta(manifest, mod_id, version):
             "compatibleClientVersions": manifest.get("compatibleClientVersions")}
     for field in ("name", "author", "compatibleClientVersions"):
         if meta[field] is None:
-            raise Reject(f"mod.json needs {field}: {HINTS[field]}")
+            raise Reject(f"{name} needs {field}: {HINTS[field]}")
+    assembly_of(manifest, mod_id, name)
     return meta
+
+
+def check_index(text, mod_id, version, meta, name="mods.json"):
+    """A collection index must list the mod once and agree with its mod.json."""
+    data = read_manifest(text, name)
+    rows = data.get("mods")
+    if type(data.get("version")) is not int or data["version"] != 1 or not isinstance(rows, list):
+        raise Reject(f'{name} must be {{"version": 1, "mods": [...]}}')
+    mine = [row for row in rows if isinstance(row, dict) and row.get("id") == mod_id]
+    if len(mine) != 1:
+        raise Reject(f"{name} must list {mod_id} exactly once")
+    if any(key.lower() == "nativeclient" for key in mine[0]):
+        raise Reject(f"{name} declares nativeClient; client-side mods are not listed")
+    check_keys(mine[0], name)
+    for field, expected in (("path", "mods/" + mod_id), ("version", version),
+                            ("compatibleClientVersions", meta["compatibleClientVersions"])):
+        if mine[0].get(field) != expected:
+            raise Reject(f"{name} disagrees with mod.json on {field} (expected {json.dumps(expected)[:80]})")
 
 
 def check_row(row):
@@ -94,7 +133,8 @@ def tree_type(root, server):
     elif any(name.endswith(".cs") for name in names):
         kind = "script"
     else:
-        raise Reject("no server project (.csproj) or scripts (.cs) in the mod folder or its Server/ folder")
+        raise Reject("no server project (.csproj) or scripts (.cs) in the mod folder or its Server/ folder "
+                     "(names are case-sensitive)")
     return kind, "settings.json" in root
 
 
@@ -112,7 +152,20 @@ def _entry_count(data):
     return count
 
 
-def inspect_package(data, mod_id, version, meta, kind, settings):
+def _managed(head):
+    """True when these first bytes of a DLL carry a .NET (CLR) header, so it is not a native library."""
+    try:
+        pe = struct.unpack_from("<L", head, 0x3C)[0]
+        if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0":
+            return False
+        optional = pe + 24
+        clr = optional + {0x10B: 96, 0x20B: 112}[struct.unpack_from("<H", head, optional)[0]] + 14 * 8
+        return all(struct.unpack_from("<LL", head, clr))
+    except (struct.error, KeyError):
+        return False
+
+
+def inspect_package(data, mod_id, version, meta, kind, settings, assembly, source="mod.json at the release tag"):
     """Check a downloaded release ZIP against its tagged metadata without extracting it."""
     if not 0 < _entry_count(data) <= MAX_FILES:
         raise Reject(f"the ZIP must hold 1 to {MAX_FILES} entries")
@@ -121,15 +174,21 @@ def inspect_package(data, mod_id, version, meta, kind, settings):
         infos = archive.infolist()
     except (zipfile.BadZipFile, ValueError, NotImplementedError, OSError, struct.error) as error:
         raise Reject("the asset is not a readable ZIP archive") from error
+    if not 0 < len(infos) <= MAX_FILES:
+        raise Reject(f"the ZIP must hold 1 to {MAX_FILES} entries")
     files, seen, total = {}, set(), 0
     for info in infos:
         name = info.filename.replace("\\", "/")
         parts = name.rstrip("/").split("/")
-        if (name.startswith("/") or ":" in name or any(part in ("", ".", "..") for part in parts)
+        # Python shortens or rewrites some stored names; any such difference is ambiguous between readers.
+        if (info.orig_filename.replace("\\", "/") != name or name.startswith("/") or ":" in name
+                or any(part in ("", ".", "..") or part != part.rstrip(". ") for part in parts)
                 or any(ord(char) < 32 for char in name)):
             raise Reject(f"unsafe path in ZIP: {name[:80]!r}")
         if info.flag_bits & 1 or stat.S_ISLNK(info.external_attr >> 16):
             raise Reject(f"encrypted entries and links are not accepted: {name[:80]!r}")
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise Reject(f"only stored or deflated ZIP entries are accepted: {name[:80]!r}")
         if "/".join(parts).lower() in seen:
             raise Reject(f"duplicate path in ZIP: {name[:80]!r}")
         seen.add("/".join(parts).lower())
@@ -139,34 +198,42 @@ def inspect_package(data, mod_id, version, meta, kind, settings):
     if total > MAX_ZIP:
         raise Reject("the ZIP unpacks to more than 64 MiB")
     if "mod.json" not in files:
-        raise Reject("mod.json must be at the top level of the ZIP, not inside a folder")
+        raise Reject("mod.json must be at the top level of the ZIP, not inside a folder "
+                     "(zip the files, not the folder that holds them)")
+
+    def head(name, limit):
+        try:
+            with archive.open(files[name]) as stream:
+                return stream.read(limit)
+        except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, OSError, EOFError) as error:
+            raise Reject(f"{name[:80]!r} in the ZIP cannot be read") from error
+
+    if files["mod.json"].file_size > MAX_MANIFEST or len(raw := head("mod.json", MAX_MANIFEST + 1)) > MAX_MANIFEST:
+        raise Reject("mod.json in the ZIP is larger than 1 MiB")
     try:
-        with archive.open(files["mod.json"]) as stream:
-            raw = stream.read(MAX_MANIFEST + 1)
-        if len(raw) > MAX_MANIFEST:
-            raise Reject("mod.json in the ZIP is larger than 1 MiB")
         manifest = read_manifest(raw.decode("utf-8-sig"), "mod.json in the ZIP")
-    except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, OSError,
-            EOFError, UnicodeDecodeError) as error:
-        raise Reject("mod.json in the ZIP cannot be read") from error
-    packed = listing_meta(manifest, mod_id, version)
+    except UnicodeDecodeError as error:
+        raise Reject("mod.json in the ZIP is not UTF-8 text") from error
+    packed = listing_meta(manifest, mod_id, version, "mod.json in the ZIP")
     different = [field for field in META if packed[field] != meta[field]]
+    if assembly_of(manifest, mod_id, "mod.json in the ZIP") != assembly:
+        different.append("assembly")
     if different:
-        raise Reject("mod.json in the ZIP differs from mod.json at the release tag: " + ", ".join(different))
+        raise Reject(f"mod.json in the ZIP differs from {source}: " + ", ".join(different))
     for name in files:
         low = name.lower()
         if low.startswith("client/") or low.endswith(".client.dll"):
             raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
-        if low.endswith(NATIVE):
-            raise Reject(f"native binaries are not accepted: {name[:80]!r}")
+        if low.endswith(NATIVE) or low.endswith(".dll") and not _managed(head(name, 1024)):
+            raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
     top = [name for name in files if "/" not in name]
-    assembly = manifest.get("assembly", mod_id + ".dll")
     if kind == "project":
         if assembly not in top:
-            raise Reject(f"the repository has a server project, so the ZIP must contain the built {assembly!s:.80}")
+            raise Reject(f"the repository has a server project (.csproj), so the ZIP must contain the built "
+                         f"{assembly} at its top level, with exactly that name (case matters)")
     elif not any(name.lower().endswith(".cs") for name in top) or \
-            any(name.lower().endswith((".dll", ".csproj")) for name in top):
-        raise Reject("the repository holds loose scripts, so the ZIP must contain the .cs files at its "
-                     "top level and no .dll or .csproj")
+            any(name.lower().endswith((".dll", ".csproj")) for name in files):
+        raise Reject("the repository holds loose scripts, so the ZIP must contain the .cs files at its top "
+                     "level (move them out of Server/ when zipping) and no .dll or .csproj")
     if ("settings.json" in top) != settings:
-        raise Reject("settings.json must be present in both the tagged mod folder and the ZIP, or in neither")
+        raise Reject("settings.json must be present in both the mod folder and the ZIP, or in neither")
