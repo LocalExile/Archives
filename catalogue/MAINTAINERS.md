@@ -25,10 +25,12 @@ runs anything from a discovered repository, and it never publishes.
 | Situation | Result |
 |---|---|
 | Topic removed, repository archived, disabled or a fork | Removed at once (GitHub answered clearly) |
-| Repository deleted or made private (GitHub answers "not found" for both) | Kept for one run, removed when still missing on the next |
+| Repository deleted or made private (GitHub normally answers "not found" for both) | Kept after the first "not found" answer, removed at the second |
 | GitHub error, timeout, rate limit, request budget used, or an answer missing expected fields | Earlier listing kept and marked `retained`; run status `degraded` |
 | Request budget ran out partway through a collection | Mods already checked are updated; the rest are kept and go first next run |
-| ZIP with a native DLL, an executable, a `client/` folder or an unusual compression method | That release is skipped |
+| One mod's release cannot be read (for example its download fails) | That mod's earlier listing is kept; the other mods are still checked |
+| GitHub's release list is incomplete or a download arrives cut off | Treated as a GitHub error: the earlier listing is kept and nothing is remembered against the release |
+| ZIP with a native or mixed-mode DLL, an executable, a `client` folder, ZIP64 fields or an unusual compression method | That release is skipped |
 | Not confirmed for 7 days | Removed, with the reason in the report |
 | Renamed, or transferred to another owner | Listing follows the repository ID; reported as `renamed` or `owner-changed` |
 | ZIP replaced under the same version | Listed with the new digest; reported as `asset-replaced` |
@@ -61,7 +63,8 @@ python discover.py check owner/name
 
 Read `report.md` first. `status` is `ok`, `degraded` (some listings were kept without a fresh
 check, or the search failed) or `offline`. "Last fully successful scan" shows how stale the
-data may be: investigate when it is more than two hours old. `report.json` lists every
+data may be: investigate when it is more than two hours old. `ok` means every repository gave
+a complete, fresh answer in that run. `report.json` lists every
 repository and mod with `accepted`, `retained`, `skipped`, `excluded`, `removed` or `deferred`
 and a reason written for the author.
 
@@ -119,13 +122,18 @@ without it everything is simply revalidated in full.
 - GitHub pauses schedules in repositories with no activity for 60 days and can delay them
   under load. A failed run notifies the person who last edited the schedule.
 - The workflow token allows 1000 requests an hour. The run stops asking at 900 and keeps the
-  remaining listings as they were; least recently checked repositories go first next time.
+  remaining listings as they were. Repositories, and the mods inside a collection, are taken
+  least recently checked first, so a short budget still reaches everything in turn.
   The topic search may use at most a third of that, so it cannot starve the rechecks.
 
 ## Limits worth knowing
 
 - A SHA-256 proves the file is the one the author uploaded. It says nothing about what the
-  code does. Listings are not reviewed.
+  code does. Listings are not reviewed. The DLL check only tells a .NET assembly from a native
+  library; .NET code can still do anything the server process can.
+- A catalogue with a single listing may become empty without tripping the loss guard, so its
+  author can opt out without a maintainer.
+- A dry run that fails writes `dry-run-last-failure.md`.
 - GitHub lookups by repository ID (`/repositories/<id>`) are how renames are followed. That
   route is stable but not in GitHub's reference documentation.
 - Only the newest 1000 releases of a repository are read. A collection that lists more than

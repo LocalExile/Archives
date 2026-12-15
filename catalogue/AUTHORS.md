@@ -11,7 +11,7 @@ pass to the catalogue that Waypoint and the Archives website read.
 
 The catalogue only covers **server-side** mods for now. A mod whose `mod.json` has a
 `nativeClient` section is not listed. Neither is a release ZIP that contains a `client/`
-folder, a `*.client.dll` file, an executable or a DLL that is not a .NET assembly.
+folder, a `*.client.dll` file, an executable or a DLL that is not a pure .NET assembly.
 
 Being listed is not a review or endorsement. Players see your GitHub account as the publisher.
 
@@ -76,7 +76,8 @@ spelled exactly as shown here.
      Orchard.cs                 winter.dll
    ```
 
-   Keep it within 64 MiB, both zipped and unpacked, and 2000 entries (folders count).
+   Keep it within 64 MiB, both zipped and unpacked, and 2000 entries (folders count). An
+   ordinary ZIP from Windows, 7-Zip, `zip` or `Compress-Archive` is fine.
 3. Create a GitHub release with the tag `<id>-v<version>`, for example `orchard-v1.2.0`,
    on that commit. Attach the ZIP. Publish it as a normal release, not a draft or pre-release.
 
@@ -121,7 +122,7 @@ Open your repository on GitHub, click the gear beside **About**, add the topic
   or move the tag of an existing release; publish a new version.
 - **Opt out**: remove the topic. The listing disappears at the next scan. Copies that players
   already installed stay on their machines. Archiving the repository also removes the listing
-  at the next scan. Deleting it or making it private removes the listing after two scans.
+  at the next scan. Deleting it or making it private removes the listing within two scans.
 - **Remove one mod from a collection**: delete its row from `mods.json`.
 - **Renaming or transferring the repository** is safe. Listings follow GitHub's permanent
   repository number, not the name. A transfer to a different owner is recorded as a change
