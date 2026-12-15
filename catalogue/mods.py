@@ -132,7 +132,7 @@ def check_index(text, mod_id, version, meta, name="mods.json"):
     if any(key.lower() == "nativeclient" for key in mine[0]):
         raise Reject(f"{name} declares nativeClient; client-side mods are not listed")
     check_keys(mine[0], name)
-    for field, expected in (("path", "mods/" + mod_id), ("version", version),
+    for field, expected in (("id", mod_id), ("path", "mods/" + mod_id), ("version", version),
                             ("compatibleClientVersions", meta["compatibleClientVersions"])):
         if mine[0].get(field) != expected:
             raise Reject(f"{name} disagrees with mod.json on {field} (expected {json.dumps(expected)[:80]})")
@@ -166,17 +166,11 @@ def tree_type(root, server):
 
 def _entry_count(data):
     """Entries promised by the ZIP end record, checked before zipfile allocates for them."""
-    end, at = len(data), -1
-    limit, pos = max(0, end - 65557), end
-    while True:
-        pos = data.rfind(b"PK\x05\x06", limit, pos)
-        if pos < 0:
-            break
-        if end - pos >= 22 and struct.unpack_from("<H", data, pos + 20)[0] == end - pos - 22:
-            at = pos
-            break
-    if at < 0:
+    at = data.rfind(b"PK\x05\x06", max(0, len(data) - 65557))
+    if at < 0 or len(data) - at < 22:
         raise Reject("the asset is not a ZIP archive")
+    if struct.unpack_from("<H", data, at + 20)[0] != len(data) - at - 22:
+        raise Reject("the ZIP has an ambiguous end record")
     count, size, offset = struct.unpack_from("<HLL", data, at + 10)
     if data[max(0, at - 20):at][:4] == b"PK\x06\x07" or count == 0xFFFF or size == 0xFFFFFFFF or offset == 0xFFFFFFFF:
         raise Reject("ZIP64 archives are not accepted")
@@ -196,10 +190,10 @@ def _has_zip64_extra(extra):
     return False
 
 
-def _verify_entry(data, info, remaining, capture=False):
-    """Verify an entry's local header, real decompressed size and CRC without inflating bombs."""
+def _verify_entry(data, info, upper_bound, remaining, capture=False):
+    """Verify an entry's local header, non-overlapping bounds, real decompressed size and CRC."""
     offset = info.header_offset
-    if offset < 0 or offset + 30 > len(data) or data[offset:offset + 4] != b"PK\x03\x04":
+    if offset < 0 or offset + 30 > upper_bound or data[offset:offset + 4] != b"PK\x03\x04":
         raise Reject(f"{info.filename[:80]!r} in the ZIP has a damaged header")
     _, lfh_flags, lfh_method, _, _, lfh_crc, lfh_comp, lfh_uncomp, fname_len, extra_len = \
         struct.unpack_from("<HHHHHLLLHH", data, offset + 4)
@@ -207,10 +201,12 @@ def _verify_entry(data, info, remaining, capture=False):
     extra_start = name_start + fname_len
     data_start = extra_start + extra_len
     data_end = data_start + info.compress_size
-    if (info.compress_size < 0 or info.file_size < 0 or data_end > len(data)
-            or lfh_method != info.compress_type or (lfh_flags & 1) != (info.flag_bits & 1)):
+    if (info.compress_size < 0 or info.file_size < 0 or data_end > upper_bound
+            or lfh_method != info.compress_type or (lfh_flags & 0x0869) != (info.flag_bits & 0x0869)):
         raise Reject(f"{info.filename[:80]!r} in the ZIP has a mismatched header")
-    if not (info.flag_bits & 0x08) and (lfh_crc, lfh_comp, lfh_uncomp) != (info.CRC, info.compress_size, info.file_size):
+    expected_sizes = (info.CRC, info.compress_size, info.file_size)
+    if (lfh_crc, lfh_comp, lfh_uncomp) != expected_sizes and not (
+            (info.flag_bits & 0x08) and (lfh_crc, lfh_comp, lfh_uncomp) == (0, 0, 0)):
         raise Reject(f"{info.filename[:80]!r} in the ZIP has a mismatched header")
     if _has_zip64_extra(data[extra_start:data_start]):
         raise Reject(f"ZIP64 and newer ZIP features are not accepted: {info.filename[:80]!r}")
@@ -315,9 +311,29 @@ def _managed(data):
             return False
         ver_len = struct.unpack_from("<L", meta, 12)[0]
         ver_padded = (ver_len + 3) & ~3
-        if 16 + ver_padded + 4 > meta_size:
+        pos = 16 + ver_padded + 4
+        if pos > meta_size:
             return False
-        return struct.unpack_from("<H", meta, 16 + ver_padded + 2)[0] > 0
+        streams = struct.unpack_from("<H", meta, pos - 2)[0]
+        if streams == 0:
+            return False
+        has_tables = False
+        for _ in range(streams):
+            if pos + 12 > meta_size:
+                return False
+            s_off, s_size = struct.unpack_from("<LL", meta, pos)
+            nul = meta.find(b"\0", pos + 8, min(meta_size, pos + 40))
+            if nul <= pos + 8 or s_off + s_size > meta_size:
+                return False
+            s_name = meta[pos + 8:nul]
+            if not all(32 <= byte < 127 for byte in s_name):
+                return False
+            if s_name in (b"#~", b"#-") and s_size >= 24:
+                has_tables = True
+            pos = (nul + 4) & ~3
+            if pos > meta_size:
+                return False
+        return has_tables
     except (struct.error, KeyError):
         return False
 
@@ -342,12 +358,13 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         if info.orig_filename != name or name.startswith("/") or len(name) > MAX_PATH:
             raise Reject(f"unsafe path in ZIP: {name[:80]!r}")
         parts = name.rstrip("/").split("/")
-        if len(parts) > MAX_DEPTH or not all(_safe_segment(part) for part in parts):
+        depth = len(parts) - (0 if name.endswith("/") else 1)
+        if depth > MAX_DEPTH or not all(_safe_segment(part) for part in parts):
             raise Reject(f"unsafe path in ZIP: {name[:80]!r}")
         mode = info.external_attr >> 16
         kind_bits = stat.S_IFMT(mode)
         bad_mode = kind_bits and (not stat.S_ISDIR(mode) if name.endswith("/") else not stat.S_ISREG(mode))
-        if info.flag_bits & 1 or bad_mode:
+        if info.flag_bits & 0x61 or bad_mode:
             raise Reject(f"encrypted entries and links are not accepted: {name[:80]!r}")
         if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
             raise Reject(f"only stored or deflated ZIP entries are accepted: {name[:80]!r}")
@@ -375,6 +392,17 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
     if files["mod.json"].file_size > MAX_MANIFEST:
         raise Reject("mod.json in the ZIP is larger than 128 KiB")
 
+    # Compute non-overlapping entry boundaries from sorted header offsets and the central directory start.
+    ordered = sorted(infos, key=lambda item: item.header_offset)
+    if ordered[0].header_offset < 0 or archive.start_dir < 0 or archive.start_dir > len(data):
+        raise Reject("the ZIP has damaged entry offsets")
+    bounds = {}
+    for index, item in enumerate(ordered):
+        upper = ordered[index + 1].header_offset if index + 1 < len(ordered) else archive.start_dir
+        if upper <= item.header_offset:
+            raise Reject(f"{item.filename[:80]!r} in the ZIP overlaps another entry")
+        bounds[id(item)] = upper
+
     # Verify every entry's header, real decompressed size and CRC; capture only mod.json and DLLs.
     remaining, raw_manifest, dlls = MAX_ZIP, b"", {}
     for info in infos:
@@ -385,7 +413,7 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         if low.endswith(NATIVE):
             raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
         need = name == "mod.json" or (not name.endswith("/") and low.endswith(".dll"))
-        content = _verify_entry(data, info, remaining, capture=need)
+        content = _verify_entry(data, info, bounds[id(info)], remaining, capture=need)
         remaining -= info.file_size
         if name == "mod.json":
             raw_manifest = content

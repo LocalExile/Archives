@@ -693,7 +693,8 @@ def write(folder, files):
 def usable_state(state, text):
     """state.json is a disposable cache: use it only when it is well formed and belongs to this catalogue."""
     try:
-        if (state["version"] != 1 or state.get("rulesVersion") != RULES_VERSION
+        if (type(state["version"]) is not int or state["version"] != 1
+                or type(state.get("rulesVersion")) is not int or state["rulesVersion"] != RULES_VERSION
                 or state["catalogueSha256"] != hashlib.sha256(text.encode()).hexdigest()):
             return None  # for example a write interrupted between the two files, or updated validation rules
         for stamp in [state["lastFullSuccessUtc"]] + [m.get("triedUtc") for m in state["repos"].values()]:
@@ -846,24 +847,27 @@ def check_local(folder, package):
                             ownerId=1, layout="single", releaseId=1, assetId=1, sha256="0" * 64))
         print(f"mod.json is valid: {mod_id} {version} ({kind} mod, settings.json {'present' if settings else 'absent'})")
         parent_name = folder.parent.name
-        if parent_name.lower() == "mods":
-            if parent_name != "mods":
-                raise Reject("rename the collection folder to exactly mods (GitHub is case-sensitive)")
-            root_files = [p.name for p in folder.parent.parent.iterdir() if p.is_file()]
-            if "mods.json" in root_files:
-                if "mod.json" in root_files:
-                    raise Reject("the repository root has both mod.json and mods.json; keep one layout")
-                if folder.name != mod_id:
-                    raise Reject(f"the folder must be named mods/{mod_id} to match the mod's id")
-                index_text = text_of(folder.parent.parent / "mods.json", mods.MAX_INDEX)
-                if len(mods.read_index(index_text)) > MAX_COLLECTION:
-                    raise Reject(f"mods.json lists more than {MAX_COLLECTION} mods")
-                mods.check_index(index_text, mod_id, version, meta)
-                print("mods.json lists this mod and agrees with its mod.json")
-            elif any(name.lower() == "mods.json" for name in root_files):
-                raise Reject("rename the collection index to exactly mods.json (GitHub is case-sensitive)")
-            else:
-                raise Reject("this folder is inside mods/, so the repository root needs mods.json")
+        if parent_name.lower() == "mods" and not (folder / ".git").exists():
+            grandparent = folder.parent.parent
+            root_files = [p.name for p in grandparent.iterdir() if p.is_file()] if grandparent.is_dir() else []
+            has_index = any(name.lower() == "mods.json" for name in root_files)
+            if has_index or (grandparent / ".git").exists():
+                if parent_name != "mods":
+                    raise Reject("rename the collection folder to exactly mods (GitHub is case-sensitive)")
+                if "mods.json" in root_files:
+                    if "mod.json" in root_files:
+                        raise Reject("the repository root has both mod.json and mods.json; keep one layout")
+                    if folder.name != mod_id:
+                        raise Reject(f"the folder must be named mods/{mod_id} to match the mod's id")
+                    index_text = text_of(grandparent / "mods.json", mods.MAX_INDEX)
+                    if len(mods.read_index(index_text)) > MAX_COLLECTION:
+                        raise Reject(f"mods.json lists more than {MAX_COLLECTION} mods")
+                    mods.check_index(index_text, mod_id, version, meta)
+                    print("mods.json lists this mod and agrees with its mod.json")
+                elif has_index:
+                    raise Reject("rename the collection index to exactly mods.json (GitHub is case-sensitive)")
+                else:
+                    raise Reject("this folder is inside mods/, so the repository root needs mods.json")
         print(f"Tag the release commit {mod_id}-v{version} and attach {mod_id}-{version}.zip")
         if package:
             if package.name != f"{mod_id}-{version}.zip":

@@ -38,8 +38,9 @@ def zipped(files):
 
 
 def managed_dll(flags=1, metadata=b"BSJB", sections=1, pe32=False, chars=0x2000,
-                export_dir=(0, 0), clr_size=72, meta_size=24, streams=1, optional_size=None):
-    """A structurally valid minimal IL-only .NET assembly: one section with a CLR header and metadata root."""
+                export_dir=(0, 0), clr_size=72, meta_size=64, streams=1, stream_name=b"#~",
+                stream_size=24, optional_size=None):
+    """A structurally valid minimal IL-only .NET assembly with a CLR header, metadata root and tables stream."""
     data = bytearray(1024)
     data[:2], data[0x80:0x84] = b"MZ", b"PE\0\0"
     struct.pack_into("<L", data, 0x3C, 0x80)
@@ -55,9 +56,12 @@ def managed_dll(flags=1, metadata=b"BSJB", sections=1, pe32=False, chars=0x2000,
     struct.pack_into("<LLLL", data, 0x98 + opt_size + 8, 0x200, 0x2000, 0x200, 0x200)  # section: RVA 0x2000 -> file 0x200
     struct.pack_into("<LLLLL", data, 0x200, 72, 0, 0x2100, meta_size, flags)
     data[0x300:0x304] = metadata
-    struct.pack_into("<HHLL", data, 0x304, 1, 1, 0, 4)  # major, minor, reserved, version length
+    struct.pack_into("<HHLL", data, 0x304, 1, 1, 0, 4)          # major, minor, reserved, version length
     data[0x310:0x314] = b"v4.0"
-    struct.pack_into("<HH", data, 0x314, 0, streams)    # flags, stream count
+    struct.pack_into("<HH", data, 0x314, 0, streams)            # flags, stream count
+    struct.pack_into("<LL", data, 0x318, 36, stream_size)       # stream 0 offset (36) and size (24 -> fits in 64)
+    padded = stream_name + b"\0" + b"\0" * (-(len(stream_name) + 1) % 4)
+    data[0x320:0x320 + len(padded)] = padded
     return bytes(data)
 
 
@@ -819,6 +823,8 @@ class ReviewRegressionTests(unittest.TestCase):
             folder = Path(folder)
             (folder / "catalogue.json").write_text(discover.dump(first), "utf-8", newline="\n")
             for text in (discover.dump(state2),                      # newer state beside an older catalogue
+                         '{"version": true, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": 1, "rulesVersion": true, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          '{"version": 1, "rulesVersion": 99, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": "bad"}}',
                          '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": "<b>", "repos": {}}',
@@ -1173,14 +1179,15 @@ class HardeningTests(unittest.TestCase):
         catalogue, _, report = world.scan()
         self.assertEqual(listed(catalogue), [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
         self.assertIn("ZIP64", found(report, 109, "zip64")[0][1])
-        # A fake EOCD signature inside a trailing ZIP comment causes Python and .NET to disagree: reject it.
+        # A fake EOCD signature inside a trailing ZIP comment is rejected BEFORE ZipFile() is ever opened.
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("mod.json", text)
             archive.writestr("Main.cs", b"// ok")
             archive.comment = b"PK\x05\x06" + b"\0" * 18 + b"trailing"
         meta = mods.listing_meta(manifest("zip64"), "zip64", "1.0.0")
-        with self.assertRaisesRegex(mods.Reject, "entries"):
+        with mock.patch.object(mods.zipfile, "ZipFile", side_effect=AssertionError("ZipFile must not run")), \
+                self.assertRaisesRegex(mods.Reject, "ambiguous end record"):
             mods.inspect_package(buf.getvalue(), "zip64", "1.0.0", meta, "script", False, "zip64.dll")
 
     def test_all_entries_are_verified_for_bombs_corruption_and_header_agreement(self):
@@ -1188,14 +1195,22 @@ class HardeningTests(unittest.TestCase):
         text = json.dumps(manifest()).encode()
         meta = mods.listing_meta(manifest(), "orchard", "1.0.0")
         check = lambda data: mods.inspect_package(data, "orchard", "1.0.0", meta, "script", False, "orchard.dll")
-        # Streaming-written ZIP (with data descriptor bit 3) must still pass.
-        streamed = io.BytesIO()
-        with zipfile.ZipFile(streamed, "w", zipfile.ZIP_DEFLATED) as archive:
+        # Genuine data-descriptor ZIP (written to a non-seekable stream so bit 3 is actually set) must pass.
+        class NonSeekable(io.RawIOBase):
+            def __init__(self): self.buf = bytearray()
+            def writable(self): return True
+            def seekable(self): return False
+            def write(self, b): self.buf.extend(b); return len(b)
+        sink = NonSeekable()
+        with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as archive:
             with archive.open("mod.json", "w") as out:
                 out.write(text)
             with archive.open("Main.cs", "w") as out:
                 out.write(b"// streamed")
-        check(streamed.getvalue())
+        streamed_bytes = bytes(sink.buf)
+        with zipfile.ZipFile(io.BytesIO(streamed_bytes)) as zf:
+            self.assertTrue(all(info.flag_bits & 0x08 for info in zf.infolist()))
+        check(streamed_bytes)
         # Non-DLL 70 MiB understated bomb is rejected immediately with bounded memory.
         big = zipfile.ZipInfo("data.bin", (2026, 1, 1, 0, 0, 0))
         big.compress_type = zipfile.ZIP_DEFLATED
@@ -1216,12 +1231,23 @@ class HardeningTests(unittest.TestCase):
         corrupt[lfh_at + 14] ^= 0xFF
         with self.assertRaisesRegex(mods.Reject, "corrupted"):
             check(bytes(corrupt))
-        # Mismatched LFH/CD file name is rejected.
+        # Mismatched LFH/CD file name and mismatched descriptor flag are rejected.
         mismatch = bytearray(zipped({"mod.json": text, "Main.cs": b"// ok"}))
         lfh_at = mismatch.rfind(b"PK\x03\x04")
         mismatch[lfh_at + 30:lfh_at + 37] = b"Fake.cs"
         with self.assertRaisesRegex(mods.Reject, "mismatched header"):
             check(bytes(mismatch))
+        flag_diff = bytearray(zipped({"mod.json": text, "Main.cs": b"// ok"}))
+        cd_at = flag_diff.rfind(b"PK\x01\x02")
+        flag_diff[cd_at + 8] |= 0x08  # CD claims data descriptor, LFH does not
+        with self.assertRaisesRegex(mods.Reject, "mismatched header"):
+            check(bytes(flag_diff))
+        # Overlapping entry headers are rejected.
+        overlap = bytearray(zipped({"mod.json": text, "Main.cs": b"// ok"}))
+        cd_at = overlap.rfind(b"PK\x01\x02")
+        struct.pack_into("<L", overlap, cd_at + 42, 0)  # second entry points at first entry's offset
+        with self.assertRaisesRegex(mods.Reject, "overlaps"):
+            check(bytes(overlap))
 
     def test_windows_unsafe_paths_and_nonregular_modes_are_rejected(self):
         text = json.dumps(manifest()).encode()
@@ -1248,6 +1274,9 @@ class HardeningTests(unittest.TestCase):
             ("short_clr", managed_dll(clr_size=16)),
             ("short_meta", managed_dll(meta_size=4)),
             ("zero_streams", managed_dll(streams=0)),
+            ("truncated_stream_hdr", managed_dll(meta_size=24)),
+            ("stream_oob", managed_dll(stream_size=100)),
+            ("no_tables_stream", managed_dll(stream_name=b"#Strings")),
             ("short_optional", managed_dll(optional_size=128)),
         ):
             with self.subTest(label=label):
@@ -1265,6 +1294,9 @@ class HardeningTests(unittest.TestCase):
                                                       {"ID": "orchard", "path": "mods/orchard", "version": "1.0.0"}]})
         with self.assertRaisesRegex(mods.Reject, "exactly once"):
             mods.check_index(dup_case, "orchard", "1.0.0", meta)
+        wrong_case = json.dumps({"version": 1, "mods": [dict(manifest(mod_id="Orchard"), path="mods/orchard")]})
+        with self.assertRaisesRegex(mods.Reject, "disagrees with mod.json on id"):
+            mods.check_index(wrong_case, "orchard", "1.0.0", meta)
 
     def test_http_deadline_redirects_429_and_error_responses(self):
         import urllib.error
@@ -1404,9 +1436,17 @@ class HardeningTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("[ok] mod00", text)
         self.assertIn("--max-requests", text)
-        # check --local enforces exact-case mods/ and mods.json on Windows and detects missing mods.json.
+        # check --local enforces exact-case mods/ and mods.json for collections, without rejecting
+        # standalone single-mod repos checked out under a directory named Mods/.
         with tempfile.TemporaryDirectory() as folder:
+            standalone = Path(folder, "Mods", "orchard")
+            (standalone / "Server").mkdir(parents=True)
+            (standalone / ".git").mkdir()
+            (standalone / "Server" / "Orchard.cs").write_text("// script", "utf-8")
+            (standalone / "mod.json").write_bytes((EXAMPLES / "single/mod.json").read_bytes())
+            self.assertEqual(cli(self, World(), "check", "--local", str(standalone))[0], 0)
             root = Path(folder, "repo")
+            (root / ".git").mkdir(parents=True)
             mod = root / "mods" / "orchard"
             (mod / "Server").mkdir(parents=True)
             (mod / "Server" / "Orchard.cs").write_text("// script", "utf-8")
