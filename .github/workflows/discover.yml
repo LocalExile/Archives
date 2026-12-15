@@ -46,11 +46,13 @@ jobs:
       - name: Fetch the last good snapshot
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          # Asked from the API because scheduled runs do not carry the repository in their event.
+          BRANCH=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+          export BRANCH
           # Newest snapshot artifacts first, however many dry runs came after them.
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=catalogue-snapshot&per_page=20" \
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=catalogue-snapshot&per_page=100" \
             --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == env.BRANCH)]
                   | sort_by(.created_at) | reverse | .[].workflow_run.id')
           for run in $runs; do
