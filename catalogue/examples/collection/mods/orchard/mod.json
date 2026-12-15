@@ -1,0 +1,15 @@
+{
+  "id": "orchard",
+  "name": "Winter Orchard",
+  "author": "Example Author",
+  "description": "Counts harvested fruit.",
+  "version": "1.0.0",
+  "kind": "script",
+  "depends": [
+    "Game"
+  ],
+  "leagues": "all",
+  "compatibleClientVersions": [
+    "0.8.0-beta"
+  ]
+}

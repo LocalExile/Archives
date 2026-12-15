@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "generatedUtc": "2026-12-14T12:00:00Z",
+  "mods": [
+    {
+      "repository": "sample-author/Orchard",
+      "repositoryId": 101,
+      "ownerId": 51,
+      "layout": "single",
+      "id": "orchard",
+      "name": "Orchard",
+      "author": "Example Author",
+      "description": "Counts harvested fruit.",
+      "version": "1.0.0",
+      "kind": "script",
+      "type": "script",
+      "settings": false,
+      "depends": [
+        "Game"
+      ],
+      "leagues": "all",
+      "compatibleClientVersions": [
+        "0.8.0-beta"
+      ],
+      "releaseId": 201,
+      "assetId": 301,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "repository": "sample-team/Seasons",
+      "repositoryId": 102,
+      "ownerId": 52,
+      "layout": "collection",
+      "id": "winter",
+      "name": "Winter",
+      "author": "Example Author",
+      "description": "A winter league.",
+      "version": "1.0.0",
+      "kind": "feature",
+      "type": "project",
+      "settings": true,
+      "depends": [
+        "Game"
+      ],
+      "leagues": "listed",
+      "compatibleClientVersions": [
+        "0.7.3-beta"
+      ],
+      "releaseId": 202,
+      "assetId": 302,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "repository": "sample-team/Seasons",
+      "repositoryId": 102,
+      "ownerId": 52,
+      "layout": "collection",
+      "id": "orchard",
+      "name": "Winter Orchard",
+      "author": "Example Author",
+      "description": "Counts harvested fruit.",
+      "version": "1.0.0",
+      "kind": "script",
+      "type": "script",
+      "settings": false,
+      "depends": [
+        "Game"
+      ],
+      "leagues": "all",
+      "compatibleClientVersions": [
+        "0.8.0-beta"
+      ],
+      "releaseId": 203,
+      "assetId": 303,
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ]
+}
