@@ -31,7 +31,8 @@ class CatalogueTests(unittest.TestCase):
                 folder = "collection/" + row.pop("path")
                 self.assertEqual(row, {k: v for k, v in mod.items() if k not in
                                        {"repository", "repositoryId", "ownerId", "layout",
-                                        "releaseId", "assetId", "sha256"}})
+                                        "releaseId", "assetId", "sha256",
+                                        "publishedUtc", "zipBytes", "downloadCount", "notes"}})
             manifest = load(folder + "/mod.json")
             self.assertEqual(manifest, {key: mod[key] for key in (
                 "id", "name", "author", "description", "version", "kind", "depends",
@@ -162,3 +163,27 @@ class CatalogueTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
                 check_waypoint.main([tmp])
             self.assertEqual(cm.exception.code, 2)
+
+    def test_optional_release_metadata_rules(self):
+        # All four optional release fields on mods[1] may be omitted individually or together.
+        base = load("catalogue.json")
+        for key in ("publishedUtc", "zipBytes", "downloadCount", "notes"):
+            case = json.loads(json.dumps(base))
+            self.assertIn(key, case["mods"][1])
+            del case["mods"][1][key]
+            self.assertEqual(len(read_catalogue(json.dumps(case))["mods"]), 3)
+
+        # Boundary values: max zipBytes (64 MiB), 0 and int64 max downloadCount, 4096-scalar notes.
+        case = json.loads(json.dumps(base))
+        case["mods"][0].update(
+            publishedUtc="2026-12-15T00:00:00Z",
+            zipBytes=67108864,
+            downloadCount=0,
+            notes="\U0001F34E" * 4096,
+        )
+        self.assertEqual(len(read_catalogue(json.dumps(case))["mods"]), 3)
+        case["mods"][0]["downloadCount"] = 9223372036854775807
+        self.assertEqual(len(read_catalogue(json.dumps(case))["mods"]), 3)
+        case["mods"][0]["notes"] += "x"
+        with self.assertRaises(ValueError):
+            read_catalogue(json.dumps(case))

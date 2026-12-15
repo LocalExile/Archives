@@ -51,5 +51,19 @@
   {"root":false,"field":"repository","value":"localexile/localexile-mods"},
   {"root":false,"field":"repositoryId","value":101.0},
   {"root":false,"field":"sha256","value":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
-  {"root":false,"field":"author","value":"Alice\u0085Bob"}
+  {"root":false,"field":"author","value":"Alice\u0085Bob"},
+  {"root":false,"field":"publishedUtc","value":"2026-02-30T00:00:00Z"},
+  {"root":false,"field":"publishedUtc","value":"2026-12-14T12:00:00+00:00"},
+  {"root":false,"field":"publishedUtc","value":"2026-12-14T12:00:00Z\n"},
+  {"root":false,"field":"publishedUtc","value":null},
+  {"root":false,"field":"zipBytes","value":0},
+  {"root":false,"field":"zipBytes","value":67108865},
+  {"root":false,"field":"zipBytes","value":100.0},
+  {"root":false,"field":"zipBytes","value":null},
+  {"root":false,"field":"downloadCount","value":-1},
+  {"root":false,"field":"downloadCount","value":1.0},
+  {"root":false,"field":"downloadCount","value":9223372036854775808},
+  {"root":false,"field":"downloadCount","value":null},
+  {"root":false,"field":"notes","value":123},
+  {"root":false,"field":"notes","value":null}
 ]

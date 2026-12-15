@@ -93,7 +93,8 @@ class World:
         return self.repos[repo_id]
 
     def publish(self, repo_id, manifest, folder="", kind="script", settings=False, tree=None, package=None,
-                digest=True, release_id=None, asset_id=None, companion=None, index_row=None, **release):
+                digest=True, release_id=None, asset_id=None, companion=None, index_row=None, download_count=None,
+                **release):
         """Commit a mod on the default branch and at its tag, then publish the release."""
         repo, mod_id, version = self.repos[repo_id], manifest["id"], manifest["version"]
         text = json.dumps(manifest).encode()
@@ -114,8 +115,12 @@ class World:
         release_id, asset_id = release_id or self.counter, asset_id or self.counter + 1
         self.assets[asset_id] = data
         name = f"{mod_id}-{version}.zip"
-        assets = [{"id": asset_id, "name": name, "state": "uploaded", "size": len(data), "updated_at": "2026-12-01T00:00:00Z",
-                   "digest": "sha256:" + hashlib.sha256(data).hexdigest() if digest is True else digest or None}]
+        zip_asset = {"id": asset_id, "name": name, "state": "uploaded", "size": len(data),
+                     "updated_at": "2026-12-01T00:00:00Z",
+                     "digest": "sha256:" + hashlib.sha256(data).hexdigest() if digest is True else digest or None}
+        if download_count is not None:
+            zip_asset["download_count"] = download_count
+        assets = [zip_asset]
         if companion is not None:
             self.assets[asset_id + 100000] = companion
             assets.append({"id": asset_id + 100000, "name": name + ".sha256", "state": "uploaded", "size": len(companion)})
@@ -206,7 +211,9 @@ def example_world():
     world.repo(101, 51, "sample-author/Orchard")
     world.publish(101, load("single/mod.json"), release_id=201, asset_id=301)
     world.repo(102, 52, "sample-team/Seasons")
-    world.publish(102, load("collection/mods/winter/mod.json"), "mods/winter/", "project", True, release_id=202, asset_id=302)
+    world.publish(102, load("collection/mods/winter/mod.json"), "mods/winter/", "project", True, release_id=202,
+                  asset_id=302, published_at="2026-12-12T12:00:00Z", download_count=42,
+                  body="Initial winter league release.")
     world.publish(102, load("collection/mods/orchard/mod.json"), "mods/orchard/", release_id=203, asset_id=303)
     return world
 
@@ -225,8 +232,14 @@ class DiscoveryTests(unittest.TestCase):
         catalogue, state, report = world.scan()
         expected = sorted(load("catalogue.json")["mods"], key=lambda row: (row["repositoryId"], row["id"]))
         for row, wanted in zip(catalogue["mods"], expected, strict=True):
-            self.assertEqual(dict(row, sha256=wanted["sha256"]), wanted)
-            self.assertEqual(list(row), list(wanted))
+            self.assertEqual(row["zipBytes"], len(world.assets[row["assetId"]]))
+            compared = dict(row, sha256=wanted["sha256"])
+            if "zipBytes" in wanted:
+                compared["zipBytes"] = wanted["zipBytes"]
+            else:
+                compared.pop("zipBytes")
+            self.assertEqual(compared, wanted)
+            self.assertEqual(list(compared), list(wanted))
             self.assertEqual(row["sha256"], hashlib.sha256(world.assets[row["assetId"]]).hexdigest())
         self.assertEqual(report["status"], "ok")
         self.assertEqual(report["counts"]["accepted"], 3)
@@ -1505,6 +1518,68 @@ class HardeningTests(unittest.TestCase):
             (root / "mods").rename(root / "mods-tmp")
             (root / "mods-tmp").rename(root / "Mods")
             self.assertIn("exactly mods", cli(self, World(), "check", "--local", str(root / "Mods" / "orchard"))[1])
+
+    def test_optional_release_metadata_refreshes_on_cached_releases_and_sanitizes_notes(self):
+        world = World()
+        world.repo(101, 51, "sample-author/Orchard")
+        raw_body = "  Line 1\r\nLine 2\x00\ud800\t" + ("x" * 4200) + "  "
+        data = world.publish(
+            101, manifest(), release_id=201, asset_id=301,
+            published_at="2026-12-10T12:30:45.999+02:00",
+            download_count=25,
+            body=raw_body,
+        )
+        world.repo(102, 52, "other-author/Minimal")
+        minimal_data = world.publish(
+            102, manifest("minimal"), release_id=202, asset_id=302,
+            published_at="2026-12-10T10:00:00",  # naive timestamp omitted safely
+            download_count=-5,                   # negative count omitted safely
+            body="   \r\n\x00  ",                # empty after sanitizing omitted safely
+        )
+
+        catalogue, state, report = world.scan()
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual(world.downloads(), 2)
+        by_repo = {row["repositoryId"]: row for row in catalogue["mods"]}
+
+        orchard = by_repo[101]
+        self.assertEqual(orchard["publishedUtc"], "2026-12-10T10:30:45Z")
+        self.assertEqual(orchard["zipBytes"], len(data))
+        self.assertEqual(orchard["downloadCount"], 25)
+        self.assertEqual(len(orchard["notes"]), 4096)
+        self.assertTrue(orchard["notes"].startswith("Line 1\nLine 2\t"))
+        self.assertNotIn("\x00", orchard["notes"])
+        self.assertNotIn("\ud800", orchard["notes"])
+
+        minimal = by_repo[102]
+        self.assertEqual(minimal["zipBytes"], len(minimal_data))
+        for absent in ("publishedUtc", "downloadCount", "notes"):
+            self.assertNotIn(absent, minimal)
+        # Out-of-range UTC conversions must omit publishedUtc rather than raising OverflowError.
+        self.assertIsNone(discover._utc_stamp("0001-01-01T00:00:00+01:00"))
+        self.assertIsNone(discover._utc_stamp("9999-12-31T23:59:59-01:00"))
+
+        # Updating download_count and clearing release body refreshes cached rows with zero ZIP re-downloads.
+        rel = world.repos[101]["releases"][0]
+        rel["assets"][0]["download_count"] = 99
+        rel["body"] = ""
+        second, state2, report2 = world.scan(catalogue, state, now=NOW + timedelta(hours=1))
+        self.assertEqual(report2["status"], "ok")
+        self.assertEqual(world.downloads(), 2)
+        orchard2 = next(r for r in second["mods"] if r["repositoryId"] == 101)
+        self.assertEqual(orchard2["downloadCount"], 99)
+        self.assertNotIn("notes", orchard2)
+        self.assertEqual(orchard2["zipBytes"], len(data))
+
+        # Offline restore preserves optional metadata from previous snapshots and accepts older snapshots without it.
+        restored, _, _ = world.scan(second, state2, offline=True, now=NOW + timedelta(hours=2))
+        self.assertEqual(restored["mods"], second["mods"])
+        legacy_prev = json.loads(json.dumps(second))
+        for row in legacy_prev["mods"]:
+            for key in discover.OPTIONAL:
+                row.pop(key, None)
+        legacy_restored, _, _ = world.scan(legacy_prev, None, offline=True, now=NOW + timedelta(hours=2))
+        self.assertEqual(legacy_restored["mods"], legacy_prev["mods"])
 
 
 if __name__ == "__main__":

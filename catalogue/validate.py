@@ -73,6 +73,10 @@ def read_catalogue(text):
         key = (repo, mod["id"])
         if any(type(mod[k]) is not int for k in ("repositoryId", "ownerId", "releaseId", "assetId")):
             raise ValueError(f"mods[{index}]: expected integer IDs")
+        if any(k in mod and type(mod[k]) is not int for k in ("zipBytes", "downloadCount")):
+            raise ValueError(f"mods[{index}]: expected integer release metadata")
+        if "publishedUtc" in mod:
+            datetime.strptime(mod["publishedUtc"], "%Y-%m-%dT%H:%M:%SZ")
         if name == "localexile/localexile-mods" or mod["id"] in mod["depends"]:
             raise ValueError(f"mods[{index}]: official repository or self-dependency")
         if owners.setdefault(owner, login) != login or logins.setdefault(login, owner) != owner:

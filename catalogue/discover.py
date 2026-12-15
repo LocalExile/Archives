@@ -26,6 +26,9 @@ TAG = re.compile(r"(.+)-v((?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-
 DIGEST = re.compile(r"[0-9a-f]{64}")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 MAX_ID = (1 << 63) - 1
+OPTIONAL = ("publishedUtc", "zipBytes", "downloadCount", "notes")
+MAX_NOTES = 4096
+NOTES_STRIP = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
 RULES_VERSION = 1      # bump whenever validation semantics change so cached verdicts revalidate
 MAX_COLLECTION = 500   # a collection index listing more mods than this is refused
 MAX_RELEASE_PAGES = 20  # newest 1000 releases of one repository
@@ -221,6 +224,45 @@ def download(gh, base, asset, limit, what):
     return data
 
 
+def _utc_stamp(value):
+    """Normalize an explicit-offset ISO-8601 timestamp to UTC whole seconds, or None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        when = datetime.fromisoformat(text)
+        if when.tzinfo is None:
+            return None
+        when = when.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+    if not 1 <= when.year <= 9999:
+        return None
+    return f"{when.year:04d}-{when.month:02d}-{when.day:02d}T{when.hour:02d}:{when.minute:02d}:{when.second:02d}Z"
+
+
+def optional_meta(release, asset):
+    """Optional v1 informational release metadata derived from GitHub's release and verified asset."""
+    extra = {}
+    published = _utc_stamp(release.get("published_at"))
+    if published is not None:
+        extra["publishedUtc"] = published
+    size = asset.get("size")
+    if type(size) is int and 1 <= size <= mods.MAX_ZIP:
+        extra["zipBytes"] = size
+    downloads = asset.get("download_count")
+    if type(downloads) is int and 0 <= downloads <= MAX_ID:
+        extra["downloadCount"] = downloads
+    body = release.get("body")
+    if isinstance(body, str):
+        text = NOTES_STRIP.sub("", body.replace("\r\n", "\n").replace("\r", "\n")).strip()[:MAX_NOTES].strip()
+        if text:
+            extra["notes"] = text
+    return extra
+
+
 def check_release(gh, base, layout, mod_id, version, release, policy, known, old_rejects, rejects):
     """Return (row fields, cache key) for one release, or raise Reject with the reason."""
     tag, zip_name = release["tag_name"], f"{mod_id}-{version}.zip"
@@ -243,7 +285,10 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
             version, release["id"], asset["id"]):
         if known[1]["sha256"] in policy["sha256"]:
             raise Excluded("excluded by maintainers: " + policy["sha256"][known[1]["sha256"]])
-        return known[1], key
+        # Refresh volatile/edited optional release fields without re-downloading the verified ZIP.
+        cached = {k: v for k, v in known[1].items() if k not in OPTIONAL}
+        cached.update(optional_meta(release, asset))
+        return cached, key
     marker = json.dumps(key)
     if marker in old_rejects:
         rejects[marker] = old_rejects[marker]
@@ -281,7 +326,7 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
             list_files(gh, f"{base}/contents/{folder}".rstrip("/") + ref),
             list_files(gh, f"{base}/contents/{folder}Server{ref}"))
         fields = dict(meta, type=kind, settings=settings, releaseId=release["id"],
-                      assetId=asset["id"], sha256=digest)
+                      assetId=asset["id"], sha256=digest, **optional_meta(release, asset))
         mods.check_row(dict(fields, repository="check/check", repositoryId=1, ownerId=1, layout=layout))
         data = download(gh, base, asset, mods.MAX_ZIP, zip_name)
         if hashlib.sha256(data).hexdigest() != digest:
@@ -430,10 +475,14 @@ def search(gh, today):
 
 
 def row_of(name, repo, owner, layout, fields):
-    return {"repository": name, "repositoryId": repo, "ownerId": owner, "layout": layout,
-            **{key: fields[key] for key in (
-                "id", "name", "author", "description", "version", "kind", "type", "settings", "depends",
-                "leagues", "compatibleClientVersions", "releaseId", "assetId", "sha256")}}
+    row = {"repository": name, "repositoryId": repo, "ownerId": owner, "layout": layout,
+           **{key: fields[key] for key in (
+               "id", "name", "author", "description", "version", "kind", "type", "settings", "depends",
+               "leagues", "compatibleClientVersions", "releaseId", "assetId", "sha256")}}
+    for key in OPTIONAL:
+        if key in fields:
+            row[key] = fields[key]
+    return row
 
 
 def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_drop=False):
