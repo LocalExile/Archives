@@ -53,11 +53,16 @@ jobs:
           runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/discover.yml/runs?branch=$BRANCH&status=success&per_page=50" \
             --jq '.workflow_runs[] | select((.event == "schedule" or .event == "workflow_dispatch") and .head_repository.full_name == env.GITHUB_REPOSITORY) | .id')
           for run in $runs; do
-            if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name catalogue-snapshot --dir previous 2>/dev/null; then
+            # Dry runs succeed without recording a snapshot, so skip runs that have none.
+            kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" \
+              --jq '[.artifacts[] | select(.name == "catalogue-snapshot" and .expired == false)] | length')
+            if [ "$kept" != "0" ]; then
+              # The newest snapshot must be used. If it cannot be downloaded the job fails here
+              # rather than quietly continuing from an older one.
+              gh run download "$run" --repo "$GITHUB_REPOSITORY" --name catalogue-snapshot --dir previous
               echo "Previous snapshot: run $run" >> "$GITHUB_STEP_SUMMARY"
               break
             fi
-            rm -rf previous
           done
       - name: Discover
         env:
