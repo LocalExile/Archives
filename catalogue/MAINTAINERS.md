@@ -14,7 +14,9 @@ runs anything from a discovered repository, and it never publishes.
    this direct answer, so a failed search can delay additions but cannot delist anything.
 3. **Validate each mod on its own**: layout on the default branch, then `mod.json` at the
    release tag, the release asset name, its SHA-256, and the ZIP contents. Up to three
-   releases per mod are tried, newest first, so a broken release falls back to the last good one.
+   releases per mod are tried, newest first, so a broken release falls back to the last good
+   one. The tag is read again after the ZIP is checked; a tag that moved meanwhile is skipped
+   until the next run. A problem in one mod of a collection does not affect the others.
 4. **Assemble** the snapshot sorted by repository ID and mod ID, apply `policy.json`, validate
    the result with `validate.py`, and compare it with the previous snapshot.
 5. **Write** `catalogue.json` (last), `state.json`, `report.json` and `report.md`. Each file is
@@ -22,18 +24,22 @@ runs anything from a discovered repository, and it never publishes.
 
 | Situation | Result |
 |---|---|
-| Topic removed, repository archived, private, disabled or a fork | Removed at once (GitHub answered clearly) |
-| Repository not found | Kept for one run, removed when still missing on the next |
-| GitHub error, timeout, rate limit, request budget used | Earlier listing kept and marked `retained`; run status `degraded` |
+| Topic removed, repository archived, disabled or a fork | Removed at once (GitHub answered clearly) |
+| Repository deleted or made private (GitHub answers "not found" for both) | Kept for one run, removed when still missing on the next |
+| GitHub error, timeout, rate limit, request budget used, or an answer missing expected fields | Earlier listing kept and marked `retained`; run status `degraded` |
+| Request budget ran out partway through a collection | Mods already checked are updated; the rest are kept and go first next run |
+| ZIP with a native DLL, an executable, a `client/` folder or an unusual compression method | That release is skipped |
 | Not confirmed for 7 days | Removed, with the reason in the report |
 | Renamed, or transferred to another owner | Listing follows the repository ID; reported as `renamed` or `owner-changed` |
 | ZIP replaced under the same version | Listed with the new digest; reported as `asset-replaced` |
-| More than 5 listings and more than a quarter of the catalogue would vanish, or it would become empty | Run fails; nothing is replaced |
+| More than 5 listings and more than a quarter of the catalogue would vanish, or a catalogue of more than one listing would become empty | Run fails; nothing is replaced. Rerun with `--allow-drop` once you have confirmed the loss is genuine |
 | No previous snapshot | Run fails unless `--bootstrap` is given |
 | Official LocalExile-Mods repository | Never listed here. It keeps its own feed, so the two cannot overlap |
 
 Unchanged releases are recognised by tag commit, release, asset and digest and are not
 downloaded again, so a steady-state run costs a handful of requests per repository.
+`state.json` holds that memory. It is used only when it matches the SHA-256 of the
+`catalogue.json` beside it; otherwise it is ignored and everything is checked in full.
 
 ## Commands
 
@@ -104,11 +110,17 @@ without it everything is simply revalidated in full.
   `true`. Manual runs default to a dry run.
 - Permissions are `contents: read` and `actions: read`. There is no publishing step. The
   snapshot is stored as the `catalogue-snapshot` artifact, and the next run reads the newest
-  one recorded on the default branch as its previous snapshot.
+  one recorded on the default branch as its previous snapshot. If that artifact exists but
+  cannot be downloaded, the run fails instead of continuing from an older one.
+- **First enable**: start the workflow by hand with *bootstrap* on and *dry run* off, read
+  the summary, and only then set `CATALOGUE_DISCOVERY_ENABLED`. Until a snapshot exists,
+  scheduled runs fail with "no previous snapshot". Snapshots expire after 90 days, so repeat
+  this step after a longer pause.
 - GitHub pauses schedules in repositories with no activity for 60 days and can delay them
   under load. A failed run notifies the person who last edited the schedule.
 - The workflow token allows 1000 requests an hour. The run stops asking at 900 and keeps the
   remaining listings as they were; least recently checked repositories go first next time.
+  The topic search may use at most a third of that, so it cannot starve the rechecks.
 
 ## Limits worth knowing
 
@@ -116,4 +128,7 @@ without it everything is simply revalidated in full.
   code does. Listings are not reviewed.
 - GitHub lookups by repository ID (`/repositories/<id>`) are how renames are followed. That
   route is stable but not in GitHub's reference documentation.
-- Only the newest 1000 releases of a repository and 500 mods of a collection are read.
+- Only the newest 1000 releases of a repository are read. A collection that lists more than
+  500 mods is refused as a whole.
+- When the request budget is short, a large catalogue is rechecked over several runs. Nothing
+  is delisted for that reason until the 7-day limit.
