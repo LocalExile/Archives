@@ -25,6 +25,10 @@ REPOSITORY = re.compile(SCHEMA["$defs"]["mod"]["properties"]["repository"]["patt
 TAG = re.compile(r"(.+)-v((?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8}))")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+ISO_STAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?"
+    r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)"
+)
 MAX_ID = (1 << 63) - 1
 OPTIONAL = ("publishedUtc", "zipBytes", "downloadCount", "notes")
 MAX_NOTES = 4096
@@ -226,16 +230,15 @@ def download(gh, base, asset, limit, what):
 
 def _utc_stamp(value):
     """Normalize an explicit-offset ISO-8601 timestamp to UTC whole seconds, or None."""
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str):
         return None
     text = value.strip()
+    if not ISO_STAMP.fullmatch(text):
+        return None
     if text.endswith(("Z", "z")):
         text = text[:-1] + "+00:00"
     try:
-        when = datetime.fromisoformat(text)
-        if when.tzinfo is None:
-            return None
-        when = when.astimezone(timezone.utc)
+        when = datetime.fromisoformat(text).astimezone(timezone.utc)
     except (ValueError, OverflowError):
         return None
     if not 1 <= when.year <= 9999:

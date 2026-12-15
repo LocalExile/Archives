@@ -1522,7 +1522,7 @@ class HardeningTests(unittest.TestCase):
     def test_optional_release_metadata_refreshes_on_cached_releases_and_sanitizes_notes(self):
         world = World()
         world.repo(101, 51, "sample-author/Orchard")
-        raw_body = "  Line 1\r\nLine 2\x00\ud800\t" + ("x" * 4200) + "  "
+        raw_body = "  Line 1\r\nLine 2\rLine 3\x00\x0b\x1f\x7f\x85\ud800\t" + ("x" * 4200) + "  "
         data = world.publish(
             101, manifest(), release_id=201, asset_id=301,
             published_at="2026-12-10T12:30:45.999+02:00",
@@ -1536,10 +1536,17 @@ class HardeningTests(unittest.TestCase):
             download_count=-5,                   # negative count omitted safely
             body="   \r\n\x00  ",                # empty after sanitizing omitted safely
         )
+        world.repo(103, 53, "third-author/Emoji")
+        emoji_data = world.publish(
+            103, manifest("emoji"), release_id=203, asset_id=303,
+            published_at="2026-12-10T12:30:45+00:60",  # malformed offset omitted safely
+            download_count=True,                       # bool is not an int count
+            body="\U0001F34E" * 4094 + "   tail",
+        )
 
         catalogue, state, report = world.scan()
         self.assertEqual(report["status"], "ok")
-        self.assertEqual(world.downloads(), 2)
+        self.assertEqual(world.downloads(), 3)
         by_repo = {row["repositoryId"]: row for row in catalogue["mods"]}
 
         orchard = by_repo[101]
@@ -1547,26 +1554,44 @@ class HardeningTests(unittest.TestCase):
         self.assertEqual(orchard["zipBytes"], len(data))
         self.assertEqual(orchard["downloadCount"], 25)
         self.assertEqual(len(orchard["notes"]), 4096)
-        self.assertTrue(orchard["notes"].startswith("Line 1\nLine 2\t"))
-        self.assertNotIn("\x00", orchard["notes"])
-        self.assertNotIn("\ud800", orchard["notes"])
+        self.assertTrue(orchard["notes"].startswith("Line 1\nLine 2\nLine 3\t"))
+        for bad in ("\x00", "\x0b", "\x1f", "\x7f", "\x85", "\ud800", "\r"):
+            self.assertNotIn(bad, orchard["notes"])
 
         minimal = by_repo[102]
         self.assertEqual(minimal["zipBytes"], len(minimal_data))
         for absent in ("publishedUtc", "downloadCount", "notes"):
             self.assertNotIn(absent, minimal)
-        # Out-of-range UTC conversions must omit publishedUtc rather than raising OverflowError.
-        self.assertIsNone(discover._utc_stamp("0001-01-01T00:00:00+01:00"))
-        self.assertIsNone(discover._utc_stamp("9999-12-31T23:59:59-01:00"))
 
-        # Updating download_count and clearing release body refreshes cached rows with zero ZIP re-downloads.
+        emoji = by_repo[103]
+        self.assertEqual(emoji["zipBytes"], len(emoji_data))
+        self.assertNotIn("publishedUtc", emoji)
+        self.assertNotIn("downloadCount", emoji)
+        self.assertEqual(emoji["notes"], "\U0001F34E" * 4094)
+
+        # Malformed separators, invalid offsets, and out-of-range UTC conversions must omit publishedUtc.
+        for bad_stamp in (
+            "0001-01-01T00:00:00+01:00",
+            "9999-12-31T23:59:59-01:00",
+            "2026-12-10X12:30:45Z",
+            "2026-12-10\x0012:30:45Z",
+            "2026-12-10T12:30:45+00:60",
+            "2026-12-10T12:30:45+24:00",
+            "2026-12-10T10Z",
+        ):
+            with self.subTest(bad_stamp=bad_stamp):
+                self.assertIsNone(discover._utc_stamp(bad_stamp))
+
+        # Updating published_at, download_count, and clearing release body refreshes cached rows with zero ZIP re-downloads.
         rel = world.repos[101]["releases"][0]
+        rel["published_at"] = "2026-12-11T00:00:00+01:00"
         rel["assets"][0]["download_count"] = 99
         rel["body"] = ""
         second, state2, report2 = world.scan(catalogue, state, now=NOW + timedelta(hours=1))
         self.assertEqual(report2["status"], "ok")
-        self.assertEqual(world.downloads(), 2)
+        self.assertEqual(world.downloads(), 3)
         orchard2 = next(r for r in second["mods"] if r["repositoryId"] == 101)
+        self.assertEqual(orchard2["publishedUtc"], "2026-12-10T23:00:00Z")
         self.assertEqual(orchard2["downloadCount"], 99)
         self.assertNotIn("notes", orchard2)
         self.assertEqual(orchard2["zipBytes"], len(data))
@@ -1580,6 +1605,21 @@ class HardeningTests(unittest.TestCase):
                 row.pop(key, None)
         legacy_restored, _, _ = world.scan(legacy_prev, None, offline=True, now=NOW + timedelta(hours=2))
         self.assertEqual(legacy_restored["mods"], legacy_prev["mods"])
+
+        # Online scan from a pre-PR snapshot paired with a valid state.json populates optional fields with zero re-downloads.
+        with tempfile.TemporaryDirectory() as tmp:
+            prev_dir = Path(tmp)
+            legacy_text = discover.dump(legacy_prev)
+            legacy_state = json.loads(json.dumps(state2))
+            legacy_state["catalogueSha256"] = hashlib.sha256(legacy_text.encode()).hexdigest()
+            (prev_dir / "catalogue.json").write_text(legacy_text, "utf-8", newline="\n")
+            (prev_dir / "state.json").write_text(discover.dump(legacy_state), "utf-8", newline="\n")
+            loaded_prev, loaded_state = discover.load_previous(prev_dir)
+            self.assertIsNotNone(loaded_state)
+            upgraded, _, upgrade_report = world.scan(loaded_prev, loaded_state, now=NOW + timedelta(hours=3))
+            self.assertEqual(upgrade_report["status"], "ok")
+            self.assertEqual(world.downloads(), 3)
+            self.assertEqual(upgraded["mods"], second["mods"])
 
 
 if __name__ == "__main__":
