@@ -140,12 +140,11 @@ class GitHub:
                 wait = self._rate_wait(status, head, body)
                 if wait is None:
                     raise Unavailable(f"HTTP {status}")
-                if wait > self.max_wait or self.waited + wait > self.max_wait * 3:
+                if attempt == 3 or wait > self.max_wait or self.waited + wait > self.max_wait * 3:
                     self._stop("GitHub rate limit reached")
+                self.waited += wait
+                self.sleep(wait)
                 problem = "rate limited"
-                if attempt < 3:
-                    self.waited += wait
-                    self.sleep(wait)
                 continue
             if status >= 500:
                 problem = f"HTTP {status}"

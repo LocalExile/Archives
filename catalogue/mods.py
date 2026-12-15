@@ -317,7 +317,7 @@ def _managed(data):
         streams = struct.unpack_from("<H", meta, pos - 2)[0]
         if streams == 0:
             return False
-        has_tables = False
+        parsed_streams = []
         for _ in range(streams):
             if pos + 12 > meta_size:
                 return False
@@ -328,12 +328,13 @@ def _managed(data):
             s_name = meta[pos + 8:nul]
             if not all(32 <= byte < 127 for byte in s_name):
                 return False
-            if s_name in (b"#~", b"#-") and s_size >= 24:
-                has_tables = True
+            parsed_streams.append((s_off, s_size, s_name))
             pos = (nul + 4) & ~3
             if pos > meta_size:
                 return False
-        return has_tables
+        if any(s_size > 0 and s_off < pos for s_off, s_size, _ in parsed_streams):
+            return False
+        return any(s_name in (b"#~", b"#-") and s_size >= 24 for _, s_size, s_name in parsed_streams)
     except (struct.error, KeyError):
         return False
 

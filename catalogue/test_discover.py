@@ -39,7 +39,7 @@ def zipped(files):
 
 def managed_dll(flags=1, metadata=b"BSJB", sections=1, pe32=False, chars=0x2000,
                 export_dir=(0, 0), clr_size=72, meta_size=64, streams=1, stream_name=b"#~",
-                stream_size=24, optional_size=None):
+                stream_offset=36, stream_size=24, optional_size=None):
     """A structurally valid minimal IL-only .NET assembly with a CLR header, metadata root and tables stream."""
     data = bytearray(1024)
     data[:2], data[0x80:0x84] = b"MZ", b"PE\0\0"
@@ -59,7 +59,7 @@ def managed_dll(flags=1, metadata=b"BSJB", sections=1, pe32=False, chars=0x2000,
     struct.pack_into("<HHLL", data, 0x304, 1, 1, 0, 4)          # major, minor, reserved, version length
     data[0x310:0x314] = b"v4.0"
     struct.pack_into("<HH", data, 0x314, 0, streams)            # flags, stream count
-    struct.pack_into("<LL", data, 0x318, 36, stream_size)       # stream 0 offset (36) and size (24 -> fits in 64)
+    struct.pack_into("<LL", data, 0x318, stream_offset, stream_size)
     padded = stream_name + b"\0" + b"\0" * (-(len(stream_name) + 1) % 4)
     data[0x320:0x320 + len(padded)] = padded
     return bytes(data)
@@ -824,7 +824,9 @@ class ReviewRegressionTests(unittest.TestCase):
             (folder / "catalogue.json").write_text(discover.dump(first), "utf-8", newline="\n")
             for text in (discover.dump(state2),                      # newer state beside an older catalogue
                          '{"version": true, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": 1.0, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          '{"version": 1, "rulesVersion": true, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": 1, "rulesVersion": 1.0, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          '{"version": 1, "rulesVersion": 99, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": "bad"}}',
                          '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": "<b>", "repos": {}}',
@@ -1157,8 +1159,10 @@ class HardeningTests(unittest.TestCase):
         meta = mods.listing_meta(manifest(), "orchard", "1.0.0")
         check = lambda data: mods.inspect_package(data, "orchard", "1.0.0", meta, "script", False, "orchard.dll")
         deep = "a/" * 2000 + "x.cs"
+        over_depth = "a/" * 33 + "x.cs"
         long_path = "d/" + "x" * 240 + ".cs"
-        for name in (deep, long_path):
+        check(zipped({"mod.json": text, "Main.cs": b"", "a/" * 32 + "x.cs": b""}))  # 32 enclosing folders passes
+        for name in (deep, over_depth, long_path):
             with self.subTest(length=len(name)), self.assertRaisesRegex(mods.Reject, "unsafe path"):
                 check(zipped({"mod.json": text, "Main.cs": b"", name: b""}))
 
@@ -1275,6 +1279,7 @@ class HardeningTests(unittest.TestCase):
             ("short_meta", managed_dll(meta_size=4)),
             ("zero_streams", managed_dll(streams=0)),
             ("truncated_stream_hdr", managed_dll(meta_size=24)),
+            ("stream_overlaps_hdr", managed_dll(meta_size=36, stream_offset=0)),
             ("stream_oob", managed_dll(stream_size=100)),
             ("no_tables_stream", managed_dll(stream_name=b"#Strings")),
             ("short_optional", managed_dll(optional_size=128)),
@@ -1333,8 +1338,19 @@ class HardeningTests(unittest.TestCase):
                 self.assertRaises(TimeoutError):
             github.transport("https://api.github.com/slow", {}, 1000, timeout=30, deadline=5)
         self.assertEqual(timeouts, [4.5])
-        # Real http.client.HTTPResponse over a local socket pair closes on the final Content-Length byte
-        # without raising OSError on a subsequent settimeout() call.
+        # Four consecutive 429s stop the client instead of immediately hammering GitHub on the next request.
+        world = World()
+        world.broken["/still-limited"] = reply(b"slow down", 429, **{"retry-after": "10"})
+        limited_client = world.client()
+        with self.assertRaisesRegex(github.Unavailable, "rate limit"):
+            limited_client.get("/still-limited")
+        self.assertEqual(world.sleeps, [10, 10, 10])
+        before_calls = len(world.calls)
+        with self.assertRaisesRegex(github.Unavailable, "rate limit"):
+            limited_client.get("/next")
+        self.assertEqual(len(world.calls), before_calls)
+        # Real http.client.HTTPResponse over a local socket pair closes its OS descriptor on the final
+        # Content-Length byte once the caller releases its socket reference (matching urllib).
         import http.client
         import socket
         client_sock, server_sock = socket.socketpair()
@@ -1343,6 +1359,7 @@ class HardeningTests(unittest.TestCase):
             server_sock.shutdown(socket.SHUT_WR)
             resp = http.client.HTTPResponse(client_sock)
             resp.begin()
+            client_sock.close()  # resp's makefile() now owns the last reference to the descriptor
             with mock.patch.object(github._OPENER, "open", return_value=resp):
                 status, _, body = github.transport("https://api.github.com/ok", {}, 1000)
             self.assertEqual((status, body), (200, b"abc"))
