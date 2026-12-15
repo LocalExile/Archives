@@ -329,13 +329,21 @@ def evaluate(gh, meta, policy, cache):
         if match and match[1] in candidates and not release.get("draft") and not release.get("prerelease"):
             order = tuple(int(part) for part in match[2].split("."))
             candidates[match[1]].append((order, match[2], release))
-    # Never checked first, then least recently checked, so a short budget reaches every mod in turn.
-    order = sorted(valid, key=lambda m: (cache.get("checked", {}).get(m, ""), m))
-    for at, mod_id in enumerate(order):
+    # Least recently checked first, so a short budget reaches every mod in turn. Mods not listed yet may
+    # use the first half of what this repository can spend; the rest belongs to its listed mods, so adding
+    # mods can neither stall behind listed ones nor push them past their expiry. When even that half could
+    # not pay for one new release (about seven requests), listed mods simply go first.
+    waited = lambda m: (cache.get("checked", {}).get(m, ""), m)
+    queues = [sorted((m for m in valid if m not in cache["keys"]), key=waited),
+              sorted((m for m in valid if m in cache["keys"]), key=waited)]
+    start, allowance = gh.requests, gh.max_requests - gh.requests
+    early = allowance // 2 if allowance >= 16 else 0
+    while queues[0] or queues[1]:
         if gh.exhausted:
             notes.append((None, None, "note", f"stopped early: {gh.exhausted}"))
-            pending += order[at:]
+            pending += queues[0] + queues[1]
             break
+        mod_id = queues[not (queues[0] and (not queues[1] or gh.requests - start < early))].pop(0)
         if (meta["id"], mod_id) in policy["mods"]:
             notes.append((mod_id, None, "excluded",
                           "excluded by maintainers: " + policy["mods"][meta["id"], mod_id]))

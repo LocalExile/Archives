@@ -126,6 +126,12 @@ without it everything is simply revalidated in full.
   each group, as inside a collection, the least recently checked goes first. One repository
   may use at most a quarter of the budget per run. A short budget therefore still reaches
   every listing in turn, and unlisted repositories cannot crowd out listed ones.
+- This is a capacity limit, not a guarantee. One token allows roughly 900 requests an hour, an
+  unchanged mod costs one and a new release about seven. If "Last fully successful scan" keeps
+  falling behind, the catalogue has outgrown one token: several hundred large listed
+  collections, or one collection that needs more than a week of turns to check, would let
+  listings reach the 7-day limit. The loss guard then stops the run instead of publishing a
+  mass removal.
 - Many unlisted repositories that are expensive to check can delay *new* listings. Exclude
   them by repository ID; excluded repositories cost no requests.
   The topic search may use at most a third of that, so it cannot starve the rechecks.

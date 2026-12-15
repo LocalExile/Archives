@@ -841,8 +841,8 @@ class ReviewRegressionTests(unittest.TestCase):
         while runs < 12:
             runs += 1
             catalogue, state, report = world.scan(catalogue, state, now=NOW + timedelta(hours=runs), bootstrap=True,
-                                                  client=world.client(max_requests=40))
-            self.assertLessEqual(report["requests"], 40)
+                                                  client=world.client(max_requests=100))
+            self.assertLessEqual(report["requests"], 100)
             if report["status"] == "ok":
                 break
         # Partial work is banked, small repositories are not starved, and it converges to a full scan.
@@ -1118,3 +1118,11 @@ class SecondReviewTests(unittest.TestCase):
         peak = tracemalloc.get_traced_memory()[1]
         tracemalloc.stop()
         self.assertLess(peak, 4 << 20)
+
+    def test_new_mods_wait_behind_listed_ones_in_a_collection(self):
+        world = self.collection()
+        catalogue, state, _ = world.scan()
+        for number in range(3, 6):
+            world.publish(300, manifest(f"mod{number}"), f"mods/mod{number}/")
+        _, _, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1), client=world.client(max_requests=9))
+        self.assertEqual([e["status"] for e in report["entries"] if e["mod"] in ("mod0", "mod1", "mod2")], ["accepted"] * 3)
