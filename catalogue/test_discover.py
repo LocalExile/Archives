@@ -1070,3 +1070,51 @@ class SecondReviewTests(unittest.TestCase):
                 self.assertIn("exactly once", cli(self, World(), "check", "--local", ".")[1])
             (mod / "mod.json").write_bytes(b" " * (mods.MAX_MANIFEST + 1))
             self.assertIn("larger than 1 MiB", cli(self, World(), "check", "--local", str(mod))[1])
+
+    def test_unlisted_or_stuck_repositories_cannot_crowd_out_listings(self):
+        world = example_world()
+        catalogue, state, _ = world.scan()
+        # Two big junk collections swap the topic every run, so each always looks brand new.
+        for junk in (901, 902):
+            world.repo(junk, junk, f"junk{junk}/Pile")
+            for number in range(15):
+                world.publish(junk, manifest(f"junk{number:02d}"), f"mods/junk{number:02d}/")
+            for name in [n for n in world.repos[junk]["files"] if n.startswith("refs/tags/")]:
+                world.repos[junk]["files"][name] = {}
+        for day in range(1, 11):
+            world.repos[901]["meta"]["topics"] = [TOPIC] if day % 2 else []
+            world.repos[902]["meta"]["topics"] = [] if day % 2 else [TOPIC]
+            client = world.client(max_requests=24)
+            catalogue, state, report = world.scan(catalogue, state, now=NOW + timedelta(days=day), client=client)
+            self.assertEqual([e["status"] for e in report["entries"] if e["repositoryId"] in (101, 102)], ["accepted"] * 3, day)
+        # A listed repository that can never finish within the budget still gives up its place at the front.
+        world = example_world()
+        catalogue, state, _ = world.scan()
+        world.repos[101]["releases"] += [{"id": 10000 + n, "tag_name": f"other-v{n}.0.0", "draft": False,
+                                           "prerelease": False, "assets": []} for n in range(700)]
+        fresh = 0
+        for day in range(1, 11):
+            catalogue, state, report = world.scan(catalogue, state, now=NOW + timedelta(days=day),
+                                                  client=world.client(max_requests=12))
+            fresh += found(report, 102, "winter")[0][0] == "accepted"
+            self.assertIn((102, "winter", "1.0.0"), listed(catalogue), day)
+        self.assertGreaterEqual(fresh, 4)
+
+    def test_a_dll_that_understates_its_size_is_not_inflated(self):
+        import tracemalloc
+        import zlib
+        text = json.dumps(manifest()).encode()
+        meta = mods.listing_meta(manifest(), "orchard", "1.0.0")
+        dll = zipfile.ZipInfo("orchard.dll", (2026, 1, 1, 0, 0, 0))
+        dll.compress_type = zipfile.ZIP_DEFLATED
+        data = bytearray(zipped({"mod.json": text, dll: managed_dll() + b"\0" * (32 << 20)}))
+        at = data.rfind(b"PK\x01\x02")  # the DLL's directory entry: declare only the 1024-byte header
+        struct.pack_into("<L", data, at + 16, zlib.crc32(managed_dll()))
+        struct.pack_into("<L", data, at + 24, 1024)
+        data = bytes(data)
+        self.assertLess(len(data), 1 << 20)
+        tracemalloc.start()
+        mods.inspect_package(data, "orchard", "1.0.0", meta, "project", False, "orchard.dll")
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        self.assertLess(peak, 4 << 20)

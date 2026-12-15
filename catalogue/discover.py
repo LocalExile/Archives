@@ -442,12 +442,17 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
         if search_detail and not known:
             raise RunFailed(f"topic search failed and there is no earlier snapshot to keep: {search_detail}")
 
-    # Least recently served first (new repositories before all), so no repository starves the others.
-    # triedUtc only moves when a run got somewhere with the repository, not when the budget ran out on it.
+    # Listed repositories first, so nothing unlisted can crowd out a listing; within each group the one
+    # that has waited longest for its turn. No repository may spend more than a share of the budget.
     def turn(repo):
-        return old_state.get(str(repo), {}).get("triedUtc") or "", repo
+        return repo not in known, old_state.get(str(repo), {}).get("triedUtc") or "", repo
 
-    for repo in sorted(set(known) | found, key=turn):
+    known, first = set(known), True
+    budget = 0 if offline else gh.max_requests
+    share = max(20, budget // 4)
+    for repo in sorted(known | found, key=turn):
+        if not offline:
+            gh.max_requests = budget
         mine = {mod: row for (owner_repo, mod), row in old_rows.items() if owner_repo == repo}
         memory = old_state.get(str(repo), {})
         name = next(iter(mine.values()))["repository"] if mine else None
@@ -489,6 +494,10 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
         if gh.exhausted:  # not contacted, so it keeps its place at the front of the next run
             keep(f"not checked in this run: {gh.exhausted}", contacted=False)
             continue
+        # A real turn is the first place in a run or a full share of requests. After one, the repository
+        # goes to the back whatever happened; cut short at the tail of a run, it keeps its place.
+        turned, first = first or budget - gh.requests >= share, False
+        gh.max_requests = min(budget, gh.requests + share)
         try:
             meta = gh.json(f"/repositories/{repo}")
             if not isinstance(meta, dict) or meta.get("id") != repo:
@@ -508,7 +517,7 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
         except (Unavailable, TooLarge, KeyError, TypeError, AttributeError, ValueError) as error:
             # Malformed GitHub data is treated like an outage: keep what was already validated.
             keep(f"GitHub could not be read ({str(error) or type(error).__name__}); the earlier listing is kept",
-                 contacted=not gh.exhausted)
+                 contacted=turned or not gh.exhausted)
             continue
         except Skip as error:
             note(repo, name, None, None, "removed" if mine else "skipped", f"{error.status}: {error}")
@@ -532,11 +541,13 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
         done = {n[0] for n in notes if n[0] and mods.ID.match(n[0])} - set(pending)
         waiting = {mod: seen(mod) for mod in pending if mod in mine or mod in checked}
         merged = dict(memory.get("rejects", {}), **rejects) if pending else rejects
-        served = done or not pending or not gh.exhausted
-        new_state[str(repo)] = {"triedUtc": stamp if served else memory.get("triedUtc"), "misses": 0, "keys": keys,
+        new_state[str(repo)] = {"triedUtc": stamp if turned or not pending else memory.get("triedUtc"),
+                                "misses": 0, "keys": keys,
                                 "checked": {**waiting, **{mod: stamp for mod in done}},
                                 "rejects": dict(list(merged.items())[-3 * MAX_COLLECTION:])}
 
+    if not offline:
+        gh.max_requests = budget
     # Fresh answers win. A kept listing that now contradicts one is dropped, not published.
     rows, logins, owners, names, repos, releases, assets = [], {}, {}, {}, {}, set(), set()
     order = lambda row: (row["repositoryId"], row["id"])
@@ -718,8 +729,7 @@ def command_run(args):
              (prefix + "catalogue.json", dump(catalogue))]
     # state.json first and catalogue.json last: a half-finished write is detected by the digest in state.json.
     write(args.out, files if args.dry_run else [("state.json", dump(state))] + files)
-    if not args.dry_run:
-        (args.out / "last-failure.md").unlink(missing_ok=True)
+    (args.out / (prefix + "last-failure.md")).unlink(missing_ok=True)
     print(markdown(report, limit=40))
     print(("Dry run: no snapshot was replaced. " if args.dry_run else "") + f"Output is in {args.out}")
 

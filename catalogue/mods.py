@@ -239,12 +239,14 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
     def head(name, limit):
         try:
             with archive.open(files[name]) as stream:
-                return stream.read(limit)
+                # Never ask for more than the entry declares: zipfile inflates up to the amount requested.
+                return stream.read(min(limit, files[name].file_size))
         except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, OSError, EOFError) as error:
             raise Reject(f"{name[:80]!r} in the ZIP cannot be read") from error
 
-    if files["mod.json"].file_size > MAX_MANIFEST or len(raw := head("mod.json", MAX_MANIFEST + 1)) > MAX_MANIFEST:
+    if files["mod.json"].file_size > MAX_MANIFEST:
         raise Reject("mod.json in the ZIP is larger than 1 MiB")
+    raw = head("mod.json", MAX_MANIFEST)
     try:
         manifest = read_manifest(raw.decode("utf-8-sig"), "mod.json in the ZIP")
     except UnicodeDecodeError as error:
@@ -259,7 +261,7 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         low = name.lower()
         if low.endswith(".client.dll"):
             raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
-        # Reading a whole DLL is bounded: declared sizes were added up against the 64 MiB limit above.
+        # Reading a whole DLL is bounded by its declared size, and those were added up against 64 MiB above.
         if low.endswith(NATIVE) or low.endswith(".dll") and not _managed(head(name, MAX_ZIP)):
             raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
     top = [name for name in files if "/" not in name]

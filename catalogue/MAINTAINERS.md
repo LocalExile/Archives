@@ -122,8 +122,12 @@ without it everything is simply revalidated in full.
 - GitHub pauses schedules in repositories with no activity for 60 days and can delay them
   under load. A failed run notifies the person who last edited the schedule.
 - The workflow token allows 1000 requests an hour. The run stops asking at 900 and keeps the
-  remaining listings as they were. Repositories, and the mods inside a collection, are taken
-  least recently checked first, so a short budget still reaches everything in turn.
+  remaining listings as they were. Listed repositories go before unlisted ones, and within
+  each group, as inside a collection, the least recently checked goes first. One repository
+  may use at most a quarter of the budget per run. A short budget therefore still reaches
+  every listing in turn, and unlisted repositories cannot crowd out listed ones.
+- Many unlisted repositories that are expensive to check can delay *new* listings. Exclude
+  them by repository ID; excluded repositories cost no requests.
   The topic search may use at most a third of that, so it cannot starve the rechecks.
 
 ## Limits worth knowing
