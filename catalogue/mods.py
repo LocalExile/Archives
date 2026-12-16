@@ -72,7 +72,18 @@ def check_keys(data, name):
         seen.add(key.lower())
 
 
-def read_manifest(text, name="mod.json"):
+def _index_declares_client(data, mod_id):
+    if not isinstance(data, dict) or mod_id is None:
+        return False
+    return any(
+        isinstance(row, dict) and declares_client(row)
+        and any(k.lower() == "id" and isinstance(v, str) and v.lower() == mod_id for k, v in row.items())
+        for key, rows in data.items() if key.lower() == "mods" and isinstance(rows, list)
+        for row in rows
+    )
+
+
+def read_manifest(text, name="mod.json", *, mod_id=None):
     duplicate = []
 
     def record_duplicates(pairs):
@@ -85,12 +96,18 @@ def read_manifest(text, name="mod.json"):
 
     try:
         data = json.loads(text, object_pairs_hook=record_duplicates, parse_constant=invalid_constant)
-        check_json(data)
     except (ValueError, RecursionError) as error:
         raise Reject(f"{name} is not strict JSON (no comments, trailing commas or duplicate "
                      f"properties): {str(error)[:120]}") from error
+    has_client = (_index_declares_client(data, mod_id) if mod_id is not None
+                  else isinstance(data, dict) and declares_client(data))
+    err = ClientRelease if has_client else Reject
+    try:
+        check_json(data)
+    except (ValueError, RecursionError) as error:
+        raise err(f"{name} is not strict JSON (no comments, trailing commas or duplicate "
+                  f"properties): {str(error)[:120]}") from error
     if duplicate:
-        err = ClientRelease if isinstance(data, dict) and declares_client(data) else Reject
         raise err(f"{name} is not strict JSON (no comments, trailing commas or duplicate "
                   f"properties): duplicate property {duplicate[0]!r}")
     if not isinstance(data, dict):
@@ -315,19 +332,23 @@ def listing_meta(manifest, mod_id, version, name="mod.json"):
     return meta
 
 
-def read_index(text, name="mods.json"):
+def read_index(text, name="mods.json", *, mod_id=None):
     """The rows of a collection index."""
-    data = read_manifest(text, name)
-    check_keys(data, name)
+    data = read_manifest(text, name, mod_id=mod_id)
+    err = ClientRelease if _index_declares_client(data, mod_id) else Reject
+    try:
+        check_keys(data, name)
+    except Reject as error:
+        raise err(str(error)) from error
     rows = data.get("mods")
     if type(data.get("version")) is not int or data["version"] != 1 or not isinstance(rows, list):
-        raise Reject(f'{name} must be {{"version": 1, "mods": [...]}}')
+        raise err(f'{name} must be {{"version": 1, "mods": [...]}}')
     return rows
 
 
 def index_row(text, mod_id, name="mods.json", client=None):
     """Find a mod's single row in a collection index and check optional client metadata."""
-    rows = read_index(text, name)
+    rows = read_index(text, name, mod_id=mod_id)
     mine = [row for row in rows if isinstance(row, dict)
             and any(k.lower() == "id" and isinstance(v, str) and v.lower() == mod_id for k, v in row.items())]
     if len(mine) != 1:
