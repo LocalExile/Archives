@@ -33,8 +33,11 @@ BAD_WIN_CHARS = set('<>:"|?*\x7f/\\')
 META = ("id", "name", "author", "description", "version", "kind", "depends", "leagues",
         "compatibleClientVersions")
 FIELDS = {name.lower(): name for name in META + ("assembly", "enabled", "preload", "path", "type", "settings", "mods")}
+# Paths are relative to payloadDir. Sprites instead reference virtual game textures.
+CLIENT_FILES = {"replaces": None, "overlays": None, "datPatches": ".datpatch.json",
+                "textPatches": ".textpatch.json", "animationPatches": ".animpatch.json"}
 CLIENT_FIELDS = ("required", "sdkVersionRange", "supportedBuilds", "assembly", "rawAccess", "payloadDir",
-                 "replaces", "datPatches", "overlays", "textPatches", "bundleFile")
+                 *CLIENT_FILES, "spritePatches", "actionAliases", "bundleFile")
 CLIENT_SUMMARY_ONLY = ("hasClientAssembly", "replacesCount", "datPatchesCount")
 NATIVE = (".exe", ".so", ".dylib", ".sys")
 HINTS = {
@@ -163,6 +166,28 @@ def _safe_rel_path(path, payload):
     return len(parts) <= MAX_DEPTH and all(_safe_segment(part) for part in parts)
 
 
+def _check_sprites(items, name):
+    if not isinstance(items, list):
+        raise ClientRelease(f"{name}: expected a nativeClient spritePatches array")
+    seen = set()
+    for sprite in items:
+        if not isinstance(sprite, dict):
+            raise ClientRelease(f"{name}: expected a spritePatches object")
+        label, texture = sprite.get("name"), sprite.get("texture")
+        if (not isinstance(label, str) or not label.strip() or any(c in label for c in '"\r\n')
+                or label.strip().upper() in seen):
+            raise ClientRelease(f"{name}: invalid or duplicate spritePatches name")
+        seen.add(label.strip().upper())
+        if (not isinstance(texture, str) or not texture.strip() or ":" in texture
+                or any(part in ("", ".", "..") for part in texture.replace("\\", "/").split("/"))):
+            raise ClientRelease(f"{name}: invalid spritePatches texture")
+        coords = [sprite.get(k, 0) for k in ("x1", "y1", "x2", "y2")]
+        x1, y1, x2, y2 = coords
+        if (any(type(v) is not int or not 0 <= v <= 2147483647 for v in coords)
+                or x2 < x1 or y2 < y1):
+            raise ClientRelease(f"{name}: invalid spritePatches coordinates")
+
+
 def client_summary(manifest, name):
     """Project only display/compatibility data. The ZIP is bound by its own digest."""
     if not declares_client(manifest):
@@ -187,8 +212,11 @@ def client_summary(manifest, name):
                 or bundle.lower() in ("mod.json", "settings.json", payload.lower())
                 or bundle.lower().endswith((".cs", ".dll", ".csproj"))):
             raise ClientRelease(f"{name}: nativeClient bundleFile must name a bundle file at the root of the ZIP")
-    for field, suffix in (("replaces", None), ("datPatches", ".datpatch.json"),
-                          ("overlays", None), ("textPatches", ".textpatch.json")):
+    if "spritePatches" in nc:
+        _check_sprites(nc["spritePatches"], name)
+    if "actionAliases" in nc and not isinstance(nc["actionAliases"], list):
+        raise ClientRelease(f"{name}: expected a nativeClient actionAliases array")
+    for field, suffix in CLIENT_FILES.items():
         if field in nc:
             items = nc[field]
             if (not isinstance(items, list) or len(items) > MAX_FILES
@@ -271,11 +299,10 @@ def index_row(text, mod_id, name="mods.json", client=None):
                 or any(info[k] != client[k] or type(info[k]) is not type(client[k]) for k in info.keys() & client.keys())
                 or "assembly" in info and "assembly" not in client
                 or "hasClientAssembly" in info and info["hasClientAssembly"] is not ("assembly" in client)
-                or any(not isinstance(info[k], list) or any(not isinstance(v, str) for v in info[k])
-                       or len(info[k]) != client[count_k]
+                or any(not isinstance(info[k], list) or len(info[k]) != client[count_k]
                        for k, count_k in (("replaces", "replacesCount"), ("datPatches", "datPatchesCount")) if k in info)
                 or any(not isinstance(info[k], list) or any(not isinstance(v, str) for v in info[k])
-                       for k in ("overlays", "textPatches") if k in info)):
+                       for k in CLIENT_FILES if k in info)):
             raise ClientRelease(f"{name} nativeClient disagrees with mod.json")
     return mine[0]
 
@@ -627,7 +654,7 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
             raise ClientRelease("nativeClient payloadDir cannot name a file at the root of the ZIP")
         if "bundleFile" in tagged_client and tagged_client["bundleFile"] not in files:
             raise ClientRelease("nativeClient bundleFile must name a file at the root of the ZIP")
-        for field in ("overlays", "replaces", "datPatches", "textPatches"):
+        for field in CLIENT_FILES:
             for path in tagged_client.get(field, []):
                 if payload + "/" + path not in files:
                     raise ClientRelease(f"missing nativeClient {field} file: {path[:80]!r}")

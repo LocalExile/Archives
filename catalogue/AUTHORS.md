@@ -138,10 +138,14 @@ and a nonempty `supportedBuilds` list. These are the game builds, separate from 
   (exact case, for example `orchard.Client.dll`) and stay separate from any server DLL.
 - For assets or patches, put the files under `client/` or the single folder named
   by `payloadDir`. List paths relative to that folder with matching case (`.datpatch.json`
-  for `datPatches`, `.textpatch.json` for `textPatches`). A mod with loose assets under
+  for DAT, `.textpatch.json` for text and `.animpatch.json` for animation patches).
+  Each declared patch file must be present in the ZIP. A mod with loose assets under
   `payloadDir/` can omit the client assembly. Keep any `bundleFile` at the ZIP root,
   separate from server files; a `bundleFile` alone does not replace `assembly` or files
   under `payloadDir/`.
+- Sprite declarations use unique names, relative game texture paths and nonnegative
+  integer coordinates. A texture can come from the game. Its presence in the ZIP
+  is only checked when also listed as an overlay or replacement.
 - Include the server scripts or built server DLL as usual. Run the package check
   above. Waypoint also checks the package against the player's installation and
   asks for confirmation before deploying client files.

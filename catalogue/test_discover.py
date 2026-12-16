@@ -283,6 +283,8 @@ class DiscoveryTests(unittest.TestCase):
                     client = dict(nc, payloadDir="assets", overlays=["Mods/orchard/ui.txt"],
                                   replaces=["Data/BaseItemTypes.datc64"], datPatches=["patches/items.datpatch.json"],
                                   textPatches=["patches/ui.textpatch.json"], bundleFile="orchard.bundle.bin",
+                                  animationPatches=["patches/walk.animpatch.json"],
+                                  spritePatches=[dict(name="Icon", texture="Art/Icon.dds", x1=0, y1=0, x2=8, y2=8)],
                                   actionAliases=[{"id": "custom_slash"}])
                 else:
                     client = dict(nc, assembly="orchard.Client.dll")
@@ -298,6 +300,7 @@ class DiscoveryTests(unittest.TestCase):
                         "assets/Data/BaseItemTypes.datc64": b"dat",
                         "assets/patches/items.datpatch.json": b"{}",
                         "assets/patches/ui.textpatch.json": b"{}",
+                        "assets/patches/walk.animpatch.json": b"{}",
                         "orchard.bundle.bin": b"bundle",
                     })
                 else:
@@ -395,7 +398,19 @@ class DiscoveryTests(unittest.TestCase):
                     self.assertIn("nativeClient disagrees", str(found(report, 102, "orchard")))
 
         # 2. Client declarations cannot consume the server half or bypass manifest validation.
+        sprite = dict(name="Icon", texture="Art/Icon.dds", x1=0, y1=0, x2=8, y2=8)
         bad_manifests = [
+            ("missing_animation", {**nc, "animationPatches": ["missing.animpatch.json"]}, pkg, "script"),
+            ("wrong_extension", {**nc, "animationPatches": ["a.json"]}, {**pkg, "client/a.json": b"{}"}, "script"),
+            ("unsafe_animation", {**nc, "animationPatches": ["../a.animpatch.json"]}, pkg, "script"),
+            ("animation_casing", {**nc, "AnimationPatches": []}, pkg, "script"),
+            ("missing_dat", {**nc, "datPatches": ["missing.datpatch.json"]}, pkg, "script"),
+            ("missing_text", {**nc, "textPatches": ["missing.textpatch.json"]}, pkg, "script"),
+            ("bad_texture", {**nc, "spritePatches": [dict(sprite, texture="../tex")]}, pkg, "script"),
+            ("duplicate_sprite", {**nc, "spritePatches": [sprite, dict(sprite, name=" icon ")]}, pkg, "script"),
+            ("bad_rectangle", {**nc, "spritePatches": [dict(sprite, x1=10)]}, pkg, "script"),
+            ("bad_number", {**nc, "spritePatches": [dict(sprite, y2=True)]}, pkg, "script"),
+            ("invalid_sprite", {**nc, "spritePatches": [None]}, pkg, "script"),
             ("bundle_main_cs", {**nc, "bundleFile": "Main.cs"}, pkg, "script"),
             ("payload_dir_main_cs", {**nc, "payloadDir": "Main.cs"}, pkg, "script"),
             ("bundle_server_dll", {**nc, "bundleFile": "orchard.dll"},
@@ -485,11 +500,11 @@ class DiscoveryTests(unittest.TestCase):
         back_snap, _, rep_rem = world.scan(lece_snap, state)
         self.assertIn("client-removed", [c["change"] for c in rep_rem["changes"] if c["repositoryId"] == 101])
 
-        # 6. Rules version 4 discards cached rulesVersion 3 rejections so newly eligible LECE releases qualify,
+        # 6. Recheck older cached entries after the client patch validation upgrade,
         # and usable_state rejects a corrupted staged LECE row.
-        v3_state = json.loads(json.dumps(state))
-        v3_state["rulesVersion"] = 3
-        self.assertIsNone(discover.usable_state(v3_state, discover.dump(lece_snap)))
+        old_state = json.loads(json.dumps(state))
+        old_state["rulesVersion"] = 4
+        self.assertIsNone(discover.usable_state(old_state, discover.dump(lece_snap)))
         bad_staged = json.loads(json.dumps(state))
         bad_row = json.loads(json.dumps(lece_snap["leceV1"][0]))
         bad_row["nativeClient"]["replacesCount"] = 0.0
