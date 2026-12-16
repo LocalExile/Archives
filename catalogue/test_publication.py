@@ -5,9 +5,10 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -269,8 +270,13 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaises(discover.RunFailed):
             self.scan(RESTORE=empty)
         meta = self.world.repos[101]["meta"]
-        for change in ({"fork": True}, {"topics": []}, {"owner": dict(meta["owner"], id=888)}):
+        for change in ({"fork": True}, {"topics": []}, {"owner": dict(meta["owner"], id=888)},
+                       {"fork": None}, {"archived": None}, {"disabled": None}):
             with mock.patch.dict(meta, change), self.assertRaises(ValueError):
+                self.scan(RESTORE=head)
+        for missing in ("fork", "archived", "disabled"):
+            patched = {k: v for k, v in meta.items() if k != missing}
+            with mock.patch.dict(self.world.repos[101], meta=patched), self.assertRaises(ValueError):
                 self.scan(RESTORE=head)
         self.assertEqual(head, feed.head(self.main))
         options = dict(RESTORE=empty, ALLOW_DROP="true")
@@ -428,6 +434,91 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Stale"):
             self.scan(DRY_RUN="false")
         self.assertEqual(first, feed.head(self.main))
+
+    def test_restore_without_branch_and_oversize_matching_digest(self):
+        with self.assertRaisesRegex(ValueError, "existing catalogue branch"):
+            self.scan(RESTORE="b" * 40)
+        first = self.bootstrap()
+        self.world.repos[101]["releases"][0]["body"] = "changed"
+        request = self.scan(DRY_RUN="false")
+        oversize = b" " * (feed.MAX_BYTES + 1)
+        (request["folder"] / feed.FILE).write_bytes(oversize)
+        # Even with a matching SHA-256 digest, the writer independently enforces the 10 MiB limit.
+        with self.assertRaisesRegex(ValueError, "oversized"):
+            feed.publish(**dict(request, digest=hashlib.sha256(oversize).hexdigest()))
+        self.assertEqual(first, feed.head(self.main))
+
+    def test_cli_entry_points_and_shallow_clone_publication(self):
+        # Missing summary or required runner variables exit cleanly without tracebacks.
+        with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit) as cm:
+            prepare.main()
+        self.assertIn("Stopped before publication", str(cm.exception))
+
+        shallow = self.root / "shallow-discover"
+        feed.git("clone", "-q", "--depth=1", "--no-tags", self.remote.as_uri(), str(shallow))
+        os.chdir(shallow)
+        summary = self.root / "summary.md"
+        output = self.root / "github_output.txt"
+        bad_env = dict(self.options, BOOTSTRAP="true", GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output))
+        bad_env.pop("GITHUB_TOKEN", None)
+        with mock.patch.dict(os.environ, bad_env, clear=False):
+            os.environ.pop("GITHUB_TOKEN", None)
+            with self.assertRaises(SystemExit) as cm:
+                prepare.main()
+        self.assertIn("Stopped before publication", str(cm.exception))
+        self.assertIn(r"GITHUB\_TOKEN", str(cm.exception))
+        self.assertIn(r"GITHUB\_TOKEN", summary.read_text("utf-8"))
+
+        # Run prepare.main() and isolated `python -I catalogue/feed.py` on real --depth=1 clones.
+        code = self.preview(BOOTSTRAP="true", PUBLICATION_ENABLED="")
+        os.chdir(shallow)
+        (shallow / "output").rmdir()
+        run_env = dict(self.options, DRY_RUN="false", BOOTSTRAP="true", REVIEWED=code,
+                       GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output))
+        with (mock.patch.dict(os.environ, run_env, clear=False),
+              mock.patch.object(prepare.github, "GitHub", return_value=self.world.client()),
+              mock.patch.object(discover, "load_policy", return_value=self.rules),
+              mock.patch.object(continuity, "load", return_value=None)):
+            prepare.main()
+        pairs = dict(line.split("=", 1) for line in output.read_text("utf-8").splitlines() if "=" in line)
+        self.assertEqual(pairs["base"], "")
+        self.assertEqual(len(pairs["digest"]), 64)
+
+        pub_dir = self.root / "artifact-pub"
+        pub_dir.mkdir()
+        (pub_dir / feed.FILE).write_bytes((shallow / "output" / feed.FILE).read_bytes())
+        shallow_pub = self.root / "shallow-publish"
+        feed.git("clone", "-q", "--depth=1", "--no-tags", self.remote.as_uri(), str(shallow_pub))
+        proc = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "catalogue" / "feed.py"), str(pub_dir)],
+            cwd=shallow_pub,
+            env=dict(os.environ, SNAPSHOT_SHA256=pairs["digest"], GITHUB_SHA=self.main,
+                     BASE=pairs["base"], GITHUB_STEP_SUMMARY=str(summary)),
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        first = feed.head(self.main)
+        self.assertEqual([first], feed.git("--git-dir", str(self.remote), "rev-list", "--parents", first).decode().split())
+
+        # Fast-forward update via isolated `python -I catalogue/feed.py` from another --depth=1 clone.
+        self.world.repos[101]["releases"][0]["body"] = "updated notes"
+        self.now = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=5)
+        req = self.scan(DRY_RUN="false")
+        shallow_pub2 = self.root / "shallow-publish-2"
+        feed.git("clone", "-q", "--depth=1", "--no-tags", self.remote.as_uri(), str(shallow_pub2))
+        proc2 = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "catalogue" / "feed.py"), str(req["folder"])],
+            cwd=shallow_pub2,
+            env=dict(os.environ, SNAPSHOT_SHA256=req["digest"], GITHUB_SHA=self.main,
+                     BASE=req["base"], GITHUB_STEP_SUMMARY=str(summary)),
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc2.returncode, 0, proc2.stderr)
+        second = feed.head(self.main)
+        self.assertEqual(
+            [second, first],
+            feed.git("--git-dir", str(self.remote), "rev-list", "--parents", "-n", "1", second).decode().split(),
+        )
 
 
 class BoundaryTests(unittest.TestCase):

@@ -86,10 +86,12 @@ The official LocalExile-Mods indexes and website deployment are independent.
   disable them after 60 days of repository inactivity. Check **Actions** for an enable
   prompt. Discovery budgets 900 API calls, reserves two thirds for rechecks and prioritizes
   listed repositories. Long-running gaps may require reducing load or resolving a stuck
-  repository before a complete scan can publish. Even cached tag checks must fit the
-  run budget and each repository's quarter share (225 requests). If the same collection
-  stops there despite saved progress, review its size and tag history before retrying.
-  An incomplete run cannot be approved for publication.
+  repository before a complete scan can publish. Only the newest 1,000 releases per
+  repository are scanned (previously listed mods beyond that window are rechecked by tag),
+  and collections listing over 500 mods are refused as a whole. Even cached tag checks must
+  fit the run budget and each repository's quarter share (225 requests). If the same
+  collection stops there despite saved progress, review its size and tag history before
+  retrying. An incomplete run cannot be approved for publication.
 
 ## Excluding something
 
@@ -182,8 +184,9 @@ cannot purge public history or files players already downloaded.
 
 ## Local checks
 
-Run from `catalogue/`. The CLI writes local files only. Online commands need a read token
-in `GITHUB_TOKEN`. Use synthetic data for tests. A local offline restore reapplies exclusions
+Run from `catalogue/`. The CLI writes local files only. Set a read token in
+`GITHUB_TOKEN` for online commands (`check` can also run anonymously on small repositories).
+Use synthetic data for tests. A local offline restore reapplies exclusions
 without the hosted publisher check and cannot publish.
 
 ```sh

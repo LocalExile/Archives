@@ -128,6 +128,8 @@ def prepare(env, out, now, log):
     policy = discover.load_policy(discover.ROOT / "policy.json")
     main = env["GITHUB_SHA"]
     base = feed.head(main)
+    if restore and not base:
+        raise ValueError("Restore requires an existing catalogue branch.")
     if bootstrap == bool(base):
         raise ValueError("Bootstrap is required exactly once, when the catalogue branch does not exist.")
     live, live_text, repair = baseline(base, restore, log)
@@ -179,22 +181,25 @@ def prepare(env, out, now, log):
 
 def main():
     out = Path("output")
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not summary_path:
+        sys.exit("Stopped before publication. Missing GITHUB_STEP_SUMMARY.")
+    with open(summary_path, "a", encoding="utf-8") as summary:
         def log(line):
             print(line, end="\n\n", file=summary)
 
         try:
             out.mkdir()  # Never mix a candidate with pre-existing checkout files.
             outputs = prepare(os.environ, out, datetime.now(timezone.utc).replace(microsecond=0), log)
-        except (OSError, ValueError, discover.RunFailed, github.Fatal, subprocess.SubprocessError) as error:
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                for key, value in outputs.items():
+                    print(f"{key}={value}", file=output)
+        except (OSError, KeyError, ValueError, discover.RunFailed, github.Fatal, subprocess.SubprocessError) as error:
             if isinstance(error, discover.RunFailed) and error.report:
                 discover.write(out, [("report.json", discover.dump(error.report)),
                                      ("report.md", discover.markdown(error.report))])
             log("Stopped before publication. " + discover.cell(error))
             sys.exit("Stopped before publication. " + discover.cell(error))
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            for key, value in outputs.items():
-                print(f"{key}={value}", file=output)
 
 
 if __name__ == "__main__":
