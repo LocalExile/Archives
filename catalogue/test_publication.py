@@ -129,6 +129,22 @@ class PublicationTests(unittest.TestCase):
         self.send(ALLOW_DROP="true", REVIEWED=self.preview(ALLOW_DROP="true"))
         self.assertEqual([], self.live()["mods"])
 
+    def test_lece_only_publication_refresh_and_loss_guard(self):
+        del self.world.repos[102]
+        self.bootstrap()
+        for version in ("2.0.0", "3.0.0"):
+            data = manifest(version=version, nativeClient={
+                "required": True, "sdkVersionRange": ">=1.6.0", "supportedBuilds": ["3.29.3d"], "overlays": ["a.txt"]})
+            self.world.publish(101, data, package={"mod.json": json.dumps(data).encode(), "Main.cs": b"", "client/a.txt": b""})
+            head = self.send()
+            self.assertEqual([], self.live()["mods"])
+            self.assertEqual(version, self.live()["leceV1"][0]["version"])
+            self.assertFalse(self.scan(DRY_RUN="false"))
+        self.world.repos[101]["meta"]["topics"] = []
+        with self.assertRaises(discover.RunFailed):
+            self.scan(DRY_RUN="false")
+        self.assertEqual(head, feed.head(self.main))
+
     def test_last_listing_client_transition_requires_drop_review(self):
         del self.world.repos[102]
         head = self.bootstrap()

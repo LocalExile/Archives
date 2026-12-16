@@ -15,6 +15,11 @@ Draft202012Validator.check_schema(SCHEMA)
 VALIDATOR = Draft202012Validator(SCHEMA)
 
 
+def listings(snapshot):
+    """One identity space across the server list and optional versioned LECE extension."""
+    return snapshot["mods"] + snapshot.get("leceV1", []) if snapshot else []
+
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -54,10 +59,19 @@ def read_catalogue(text):
     check_json(data)
     # Bound array lengths before jsonschema uniqueItems can fall back to O(n^2) comparisons.
     if isinstance(data, dict) and isinstance(data.get("mods"), list):
-        if len(data["mods"]) > 10000:
+        if not isinstance(data.get("leceV1", []), list):
+            raise ValueError("leceV1 must be an array")
+        if len(data["mods"]) + len(data.get("leceV1", [])) > 10000:
             raise ValueError("$.mods: exceeds 10000 listings")
-        for index, mod in enumerate(data["mods"]):
+        for index, mod in enumerate(listings(data)):
             if isinstance(mod, dict):
+                client = mod.get("nativeClient")
+                if isinstance(client, dict):
+                    builds = client.get("supportedBuilds")
+                    if isinstance(builds, list) and len(builds) > 64:
+                        raise ValueError("Too many supported builds")
+                    if any(type(client.get(k)) is not int for k in ("replacesCount", "datPatchesCount")):
+                        raise ValueError("Invalid LECE counts")
                 for field, limit in (("depends", 128), ("compatibleClientVersions", 64)):
                     if isinstance(mod.get(field), list) and len(mod[field]) > limit:
                         raise ValueError(f"mods[{index}].{field}: exceeds {limit} items")
@@ -69,7 +83,7 @@ def read_catalogue(text):
     datetime.strptime(data["generatedUtc"], "%Y-%m-%dT%H:%M:%SZ")
     repos, names, owners, logins = {}, {}, {}, {}
     keys, releases, assets = set(), set(), set()
-    for index, mod in enumerate(data["mods"]):
+    for index, mod in enumerate(listings(data)):
         repo, owner = mod["repositoryId"], mod["ownerId"]
         name = mod["repository"].lower()
         login = name.split("/")[0]
@@ -105,7 +119,7 @@ def main(argv=None):
         snapshot = read_catalogue(args.catalogue.read_bytes().decode("utf-8"))
     except (ValueError, OSError) as error:
         sys.exit(f"Invalid catalogue: {error}")
-    print(f"Valid v1 catalogue, {len(snapshot['mods'])} listings")
+    print(f"Valid v1 catalogue, {len(listings(snapshot))} listings")
 
 
 if __name__ == "__main__":

@@ -26,8 +26,9 @@ LocalExile-Mods keeps its own `mods.json`, `releases.json` and release process.
    Removing it requests delisting. Existing installations remain in place.
 
 A collection releases each mod separately. A development branch, draft, prerelease, missing
-package or missing digest does not provide a new catalogue version. ClientExtender payloads
-stay outside this community format. Official and manually selected repositories keep their own paths.
+package or missing digest does not provide a new catalogue version. A server mod may include a declared LECE
+client component. See [packaging requirements](AUTHORS.md#lece-client-components).
+Official and manually selected repositories keep their own paths.
 
 ## From a release to a listing
 
@@ -66,7 +67,13 @@ stay outside this community format. Official and manually selected repositories 
   as Windows folder names and Git release tags (no trailing period, consecutive periods `..`,
   reserved Windows device basename or reserved `mod-state.txt`).
 - Derive folder, tag and filename from layout, ID and version. Do not accept paths,
-  arbitrary download URLs, official status or native metadata from the community feed.
+  arbitrary download URLs or official status from the community feed.
+- Keep `mods` server-only. The optional [`leceV1` array](examples/lece.json) contains
+  dual-side releases with a required `nativeClient` summary. Readers without LECE support
+  ignore that array. Apply all identity, size and publication rules to the combined set.
+  The summary carries `required`, `sdkVersionRange`, `supportedBuilds`, `replacesCount`,
+  `datPatchesCount` and, if shipped, `assembly`. Never use it to authorize client changes.
+  Waypoint checks the digest and staged manifest and asks the player to review the audit.
   A digest describes file integrity. It does not certify the publisher or code.
 - Emit UTF-8 JSON with integer version 1, UTC creation time to whole seconds and at most
   10,000 listings and 10 MiB (10,485,760 bytes). Limit nesting to 64 containers. Never truncate
@@ -90,7 +97,7 @@ inspect ZIPs or execute mods. Discovery (`discover.py`, `mods.py`, `github.py`) 
 inspect releases; its tests in `test_discover.py` run against a fake GitHub and stay offline. Example IDs and digests are fictional. The two Orchard rows
 intentionally share a runtime ID. Winter deliberately targets an older LocalExile version.
 
-Keep `examples/catalogue.json` and `examples/rejections.json` synchronized with the copies
+Keep `examples/catalogue.json`, `examples/lece.json` and `examples/rejections.json` synchronized with the copies
 under Waypoint's `tests/Waypoint.Tests/Catalogue/`. Each rejection replaces one field on
 the snapshot or its first mod. From the `catalogue/` directory, compare both copies
 (line endings ignored) with `python check_waypoint.py <Waypoint-checkout>` and run both suites when changing v1.

@@ -7,7 +7,7 @@ import zipfile
 import zlib
 
 import discover
-from validate import unique_object
+from validate import listings, unique_object
 
 REPO = "LocalExile/Archives"
 LIMIT = 32 << 20
@@ -63,8 +63,8 @@ def for_live(state, candidate, live, live_text, report):
     def stable(row):
         return {k: v for k, v in row.items() if k not in discover.OPTIONAL}
 
-    current = {(r["repositoryId"], r["id"]): stable(r) for r in (live or {"mods": []})["mods"]}
-    proposed = {(r["repositoryId"], r["id"]): stable(r) for r in candidate["mods"]}
+    current = {(r["repositoryId"], r["id"]): stable(r) for r in listings(live)}
+    proposed = {(r["repositoryId"], r["id"]): stable(r) for r in listings(candidate)}
     accepted = {(e["repositoryId"], e["mod"]) for e in report["entries"] if e["status"] == "accepted"}
     for repo, memory in state["repos"].items():
         for mod, key in list(memory.get("keys", {}).items()):

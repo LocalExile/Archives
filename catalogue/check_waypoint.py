@@ -9,7 +9,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     examples = Path(__file__).parent / "examples"
     fixtures = args.waypoint / "tests" / "Waypoint.Tests" / "Catalogue"
-    for name in ("catalogue.json", "rejections.json"):
+    for name in ("catalogue.json", "lece.json", "rejections.json"):
         copy = fixtures / name
         try:
             same = copy.is_file() and copy.read_text("utf-8") == (examples / name).read_text("utf-8")

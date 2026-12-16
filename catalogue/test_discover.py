@@ -260,6 +260,72 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual([key for key in listed(catalogue) if key[1] == "orchard"],
                          [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0")])
 
+    def test_lece_contract_and_cross_list_identity(self):
+        snapshot = load("lece.json")
+        self.assertEqual(snapshot, read_catalogue(json.dumps(snapshot)))
+        client = snapshot["leceV1"][0]
+        for change in ({"rawAccess": True}, {"assembly": "../escape.Client.dll"}, {"supportedBuilds": []},
+                       {"required": 1}, {"replacesCount": 0.0}, {"sdkVersionRange": ""}):
+            row = dict(client, nativeClient={**client["nativeClient"], **change})
+            with self.assertRaises(ValueError):
+                read_catalogue(json.dumps(dict(snapshot, leceV1=[row])))
+        for bad in (dict(snapshot, mods=[client]), dict(snapshot, leceV1=snapshot["mods"]),
+                    dict(snapshot, leceV1=[dict(client, assetId=snapshot["mods"][0]["assetId"])])):
+            with self.assertRaises(ValueError):
+                read_catalogue(json.dumps(bad))
+
+    def test_lece_assembly_assets_cache_and_rejected_updates(self):
+        nc = dict(required=False, sdkVersionRange=">=1.6.0 <2.0.0", supportedBuilds=["3.29.3d"])
+        for kind in ("script", "project", "assets"):
+            with self.subTest(kind=kind):
+                world = example_world()
+                client = dict(nc, assembly="orchard.Client.dll") if kind != "assets" else dict(nc, overlays=["ui.txt"])
+                data = manifest(version="2.0.0", nativeClient=client)
+                package = {"mod.json": json.dumps(data).encode()}
+                if kind == "project":
+                    package["orchard.dll"] = managed_dll()
+                else:
+                    package["Main.cs"] = b""
+                if kind == "assets":
+                    package["client/ui.txt"] = b"example"
+                else:
+                    package["orchard.Client.dll"] = managed_dll()
+                world.publish(102, data, "mods/orchard/", kind="project" if kind == "project" else "script", package=package)
+                first, state, report = world.scan()
+                self.assertEqual(report["listed"], 3, report)
+                self.assertEqual(len(first["mods"]), 2)
+                self.assertEqual(first["leceV1"][0]["version"], "2.0.0")
+                self.assertNotIn("overlays", first["leceV1"][0]["nativeClient"])
+                before = world.downloads()
+                self.assertEqual(world.scan(first, state)[0], first)
+                self.assertEqual(before, world.downloads())
+                restored = discover.run(None, policy(), first, None, NOW, offline=True)[0]
+                self.assertEqual(first, restored)
+                excluded = policy(dict(repositoryId=102, mod="orchard", reason="test"))
+                self.assertNotIn("leceV1", world.scan(first, state, excluded)[0])
+                self.assertNotIn("leceV1", discover.run(None, excluded, first, state, NOW, offline=True)[0])
+                # Replace the previous index entry, keeping one listing like a real collection.
+                world.repos[102]["index"] = [r for r in world.repos[102]["index"] if r["id"] != "orchard"]
+                world.publish(102, manifest(version="3.0.0", nativeClient=client), "mods/orchard/")
+                result, _, report = world.scan(first, state)
+                self.assertNotIn("leceV1", result)
+                self.assertNotIn((102, "orchard", "1.0.0"), listed(result))
+                self.assertIn("older releases", str(found(report, 102, "orchard")))
+
+    def test_lece_rejects_undeclared_assemblies_raw_access_and_changed_payload(self):
+        nc = dict(required=True, sdkVersionRange=">=1.6.0", supportedBuilds=["3.29.3d"], assembly="orchard.Client.dll")
+        for change, extra in [({"rawAccess": True}, {}), ({"required": False}, {}),
+                              ({"overlays": ["new.ui"]}, {}), ({}, {"extra.Client.dll": managed_dll()}),
+                              ({}, {"orchard.Client.dll": b"not managed"}), ({}, {"tools/run.exe": b""})]:
+            world = example_world()
+            data = manifest(version="2.0.0", nativeClient=nc)
+            packed = dict(data, nativeClient={**nc, **change})
+            world.publish(101, packed if "rawAccess" in change else data, package={
+                "mod.json": json.dumps(packed).encode(), "Main.cs": b"", "orchard.Client.dll": managed_dll(), **extra})
+            result, _, report = world.scan()
+            self.assertNotIn("leceV1", result)
+            self.assertIn("older releases", str(found(report, 101, "orchard")))
+
     def test_client_transition_stops_fallback_across_scans(self):
         for source in ("manifest", "index", "zip manifest", "client folder", "client dll"):
             with self.subTest(source=source):

@@ -16,7 +16,7 @@ python -m unittest discover -s catalogue -v
 
 Archives owns the wire format. Update the schema, validator, author guide and fixtures
 together. Keep v1 additions optional and informational. Version any new required behavior.
-For contract changes copy the two shared JSON files named in the [guide](catalogue/README.md)
+For contract changes copy the three shared JSON files named in the [guide](catalogue/README.md)
 to a companion Waypoint branch. From this root run
 `python catalogue/check_waypoint.py ../Waypoint` (adjust for your checkout).
 Run Waypoint's CommunityCatalogueTests and link the two changes with their tested revisions.

@@ -68,8 +68,11 @@ The official LocalExile-Mods indexes and website deployment are independent.
   `localexile-mod`, rechecks every published repository by numeric ID and validates
   layouts, tags, release assets, SHA-256 and ZIP contents. It tries up to three stable
   releases per mod, newest first. A broken new release can fall back to a valid older one.
-  Detecting `nativeClient` in a tagged manifest, collection row or packaged manifest,
-  or finding `Client/` or `*.Client.dll` in the ZIP, stops fallback for that mod.
+  Valid dual-side packages go in the optional `leceV1` array. Older readers see
+  only `mods`. Review both arrays together for additions, exclusions and rollbacks.
+  A detected client declaration or client payload stops fallback even if invalid.
+  A package requesting RawAccess is ineligible. The first scan with the new rules
+  rechecks previous verdicts, including rejected client releases.
   Existing listings removed this way still count toward the loss guard. Maintainer
   release, asset or digest exclusions still run first and can fall back to an older
   version; exclude the mod or repository to keep it unlisted.
