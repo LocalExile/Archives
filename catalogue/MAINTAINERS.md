@@ -1,80 +1,103 @@
-# Operating community discovery
+# Operating the community catalogue
 
-`discover.py run` finds repositories with the `localexile-mod` topic and writes a catalogue
-v1 snapshot. It reads GitHub's API and release ZIPs as data. It never checks out, builds or
-runs anything from a discovered repository, and it never publishes.
+[Community discovery](../.github/workflows/discover.yml) runs on Archives `main`.
+It reads public repositories and releases as data. It never builds or runs a mod.
+Only `catalogue.json` goes to the `catalogue` branch. Waypoint reads
+[the public URL](https://raw.githubusercontent.com/LocalExile/Archives/catalogue/catalogue.json)
+over anonymous HTTPS without a GitHub API call. Installation still has separate checks.
+The official LocalExile-Mods indexes and website deployment are independent.
 
-## What a run does
+## Before activation
 
-1. **Search** the topic across GitHub, in date windows when there are more than 1000 results.
-   A search GitHub marks incomplete, or that returns fewer repositories than it counted, is
-   retried once and then treated as failed.
-2. **Recheck every repository** from the search *and* from the previous snapshot directly by
-   its numeric ID. Search only finds new repositories. Whether a listing stays is decided by
-   this direct answer, so a failed search can delay additions but cannot delist anything.
-3. **Validate each mod on its own**: layout on the default branch, then `mod.json` at the
-   release tag, the release asset name, its SHA-256, and the ZIP contents. Up to three
-   releases per mod are tried, newest first, so a broken release falls back to the last good
-   one. The tag is read again after the ZIP is checked; a tag that moved meanwhile is skipped
-   until the next run. A problem in one mod of a collection does not affect the others.
-4. **Assemble** the snapshot sorted by repository ID and mod ID, apply `policy.json`, validate
-   the result with `validate.py`, and compare it with the previous snapshot.
-5. **Write** `catalogue.json` (last), `state.json`, `report.json` and `report.md`. Each file is
-   replaced atomically. A failed run writes only `last-failure.md` (and `last-failure.json` when
-   the loss guard tripped, carrying the full diagnostic report of proposed removals).
+1. In **Settings → Actions → General**, allow Actions and the pinned GitHub actions
+   `checkout`, `setup-python`, `upload-artifact` and `download-artifact`. Check organization
+   restrictions and allow at least 14 days of artifact retention. Leave the default token
+   read-only. No PAT, deploy key, Pages, PR write access or secrets are needed.
+2. In **Settings → Rules → Rulesets**, protect `main` with an active branch ruleset.
+   Require pull requests and the `contract` check once available. Block deletions and
+   force pushes. Give the workflow no bypass. Review workflow, tooling and policy changes
+   carefully and limit repository write access.
+3. Protect `catalogue` from deletion and force pushes. Allow the Actions token to create
+   it and push fast-forwards directly. A PR requirement or blanket update restriction there
+   can block publishing. Reserve the name `catalogue` against tag creation too.
+   GitHub's `contents: write` spans the repository. Branch naming alone offers no isolation.
+4. Under **Settings → Secrets and variables → Actions → Variables**, check repository
+   and inherited values. Both switches default to off. Use the exact string `true` to enable.
 
-| Situation | Result |
+| Variable | What it enables |
 |---|---|
-| Topic removed, repository archived, disabled or a fork | Removed at once (GitHub answered clearly) |
-| Repository deleted or made private (GitHub normally answers "not found" for both) | Kept after the first "not found" answer, removed at the second |
-| GitHub error, timeout, rate limit, request budget used, or an answer missing expected fields | Earlier listing kept and marked `retained`; run status `degraded` |
-| Request budget ran out partway through a collection | Mods already checked are updated; the rest are kept and go first next run |
-| One mod's release cannot be read (for example its download fails) | That mod's earlier listing is kept; the other mods are still checked |
-| GitHub's release list is incomplete or a download arrives cut off | Treated as a GitHub error: the earlier listing is kept and nothing is remembered against the release |
-| ZIP with a native or mixed-mode DLL, an executable, a `client` folder, ZIP64 fields or an unusual compression method | That release is skipped |
-| Not confirmed for 7 days | Removed, with the reason in the report |
-| Renamed, or transferred to another owner | Listing follows the repository ID; reported as `renamed` or `owner-changed` |
-| ZIP replaced under the same version | Listed with the new digest; reported as `asset-replaced` |
-| More than 5 listings and more than a quarter of the catalogue would vanish, or a catalogue of more than one listing would become empty | Run fails; nothing is replaced. Rerun with `--allow-drop` once you have confirmed the loss is genuine |
-| No previous snapshot | Run fails unless `--bootstrap` is given |
-| Official LocalExile-Mods repository | Never listed here. It keeps its own feed, so the two cannot overlap |
+| `CATALOGUE_DISCOVERY_ENABLED` | Hourly checks at minute 17. With publication off these only update reports and recheck state. |
+| `CATALOGUE_PUBLICATION_ENABLED` | The write job for eligible manual and scheduled runs. Leave off until previewed. |
 
-Unchanged releases are recognised by tag commit, release, asset and digest and are not
-downloaded again, so a steady-state run costs a handful of requests per repository.
-`state.json` holds that memory. It is used only when its `rulesVersion` matches the current
-code and its digest matches the SHA-256 of the `catalogue.json` beside it; otherwise it is
-ignored and everything is checked in full.
+## First publication and verification
 
-## Commands
+1. With both switches off, choose **Actions → Community discovery → Run workflow** on
+   `main`. Keep **Dry run** checked, select **First publication** (`bootstrap`) and
+   leave all other inputs at their defaults. Manual previews need no switch.
+2. Require a complete search, an `ok` report and the expected publishers, versions and
+   listing count. Inspect `catalogue.json` and `report.json` in `catalogue-diagnostics`.
+   A genuinely empty first feed is valid. Confirm no eligible releases were missed.
+   Never add placeholders or official mods. Copy the **Review code** from the summary.
+3. Enable **only publication**. Start a **new** run on `main` with the same options,
+   uncheck **Dry run** and paste the code into `reviewed`. This rebuilds the snapshot.
+   The code binds the rows, policy revision, branch tip, restore target and loss override.
+   Only generation time and download counts may differ. Preview again on a mismatch.
+4. Check that **publish** succeeded and the `catalogue` branch contains just the one
+   regular file. The first commit has no parent. Compare the downloaded SHA-256 with
+   the candidate hash in the run summary. In a shell at the repository root, with
+   [the Python requirements](../CONTRIBUTING.md) installed, run
 
-Run from the `catalogue` folder with `GITHUB_TOKEN` set (a token with no scopes is enough).
+   ```sh
+   file=$(mktemp)
+   curl -fsSL https://raw.githubusercontent.com/LocalExile/Archives/catalogue/catalogue.json -o "$file"
+   python catalogue/validate.py "$file"
+   sha256sum "$file"
+   ```
 
-```sh
-# See what a scan would produce. Writes dry-run-* files only.
-python discover.py run --previous snapshots/current --out snapshots/next --dry-run
+5. Allow several minutes for GitHub's CDN, including cached 404s. In a current Waypoint
+   open **Mods → Browse → Community mods (LocalExile/Archives)** and refresh. Compare
+   listings and publishers, or confirm zero listings without an unpublished/error message.
+   Check Official mods separately. No installation is needed. Waypoint can reuse a fresh
+   browse cache for 15 minutes. A 404 means unpublished and clears the community cache.
+6. Only then enable **scheduled discovery**. Inspect the next scheduled report and
+   confirm that unchanged data leaves the branch alone. Never bootstrap an existing feed.
 
-# Real run. Point --previous at the last good folder and --out at a new one.
-python discover.py run --previous snapshots/current --out snapshots/next
+## Routine operation
 
-# First ever run
-python discover.py run --bootstrap --out snapshots/first
-
-# Check one repository the way an author would
-python discover.py check owner/name
-```
-
-Read `report.md` first. `status` is `ok`, `degraded` (some listings were kept without a fresh
-check, or the search failed) or `offline`. "Last fully successful scan" shows how stale the
-data may be: investigate when it is more than two hours old. `ok` means every repository gave
-a complete, fresh answer in that run. `report.json` lists every
-repository and mod with `accepted`, `retained`, `skipped`, `excluded`, `removed` or `deferred`
-and a reason written for the author.
+- The read-only job uses `contents: read` and `actions: read`. It searches for
+  `localexile-mod`, rechecks every published repository by numeric ID and validates
+  layouts, tags, release assets, SHA-256 and ZIP contents. It tries up to three stable
+  releases per mod, newest first. A broken new release can fall back to a valid older one.
+- It applies current exclusions, validates v1 again on disk, checks for unexpected fields,
+  verifies the report and enforces **10 MiB of UTF-8**. It never truncates to fit.
+  Incomplete searches, missing answers, budget exhaustion and degraded runs issue
+  no publication digest, even with `allow_drop`. Check the summary even on green runs.
+- Only the separate `publish` job gets `contents: write`. It checks the exact same-run
+  artifact ID, file list, size and validated digest. It rechecks both tips. A Git lease
+  requires the remote tip to match the new commit's sole parent, or to be absent for
+  bootstrap. Only creation and fast-forwards are possible. Never rewrite history or
+  merge `catalogue` into `main`. Pause and drain runs before urgent policy changes
+  because moving `main` and updating `catalogue` are separate operations.
+- `generatedUtc` dates the published snapshot. Check the summary for the latest complete
+  scan. Timestamp changes alone produce no commits. Scheduled changes to download counts
+  alone wait until the next UTC day. Other changes, including edited notes, can publish
+  on the next complete scan. Git retains earlier public content, including old descriptions.
+- Investigate over two hours without a complete scan. GitHub can delay schedules or
+  disable them after 60 days of repository inactivity. Check **Actions** for an enable
+  prompt. Discovery budgets 900 API calls, reserves two thirds for rechecks and prioritizes
+  listed repositories. Long-running gaps may require reducing load or resolving a stuck
+  repository before a complete scan can publish. Only the newest 1,000 releases per
+  repository are scanned (previously listed mods beyond that window are rechecked by tag),
+  and collections listing over 500 mods are refused as a whole. Even cached tag checks must
+  fit the run budget and each repository's quarter share (225 requests). If the same
+  collection stops there despite saved progress, review its size and tag history before
+  retrying. An incomplete run cannot be approved for publication.
 
 ## Excluding something
 
 Edit [policy.json](policy.json). Every rule needs a `reason`, which is shown in reports and
 to the author. Use GitHub's numeric IDs, which survive renames. `discover.py check owner/name`
-prints the repository ID; release and asset IDs are in `catalogue.json`.
+prints the repository ID. Release and asset IDs are in `catalogue.json`.
 
 ```json
 {
@@ -90,66 +113,85 @@ prints the repository ID; release and asset IDs are in `catalogue.json`.
 }
 ```
 
-A release, asset or digest rule hides that version; an older valid version can take its place.
+A release, asset or digest rule hides that version. An older valid version can take its place.
 Exclusions are applied on every run, to cached and kept listings, and on restore. Removing a
-rule relists the mod at the next run. `allowedForkIds` lists forks approved as independent mods.
+rule lets it qualify again. `allowedForkIds` lists forks approved as independent mods.
 A malformed policy stops the run rather than running without exclusions.
 
-## Roll back
+## Pause, recover or roll back
 
-Keep earlier output folders. To go back, rebuild from one without contacting GitHub. Current
-exclusions are still applied:
+- **Freeze publication** by setting `CATALOGUE_PUBLICATION_ENABLED` to `false`.
+  Turn off `CATALOGUE_DISCOVERY_ENABLED` too for a full pause. Cancel pending runs,
+  wait for active writes to settle and inspect the branch tip. Never delete the branch.
+- **Retry** with a new **Run workflow** on `main`. A pending run can be replaced by
+  another queued run. Never use **Re-run jobs** to publish. Check the actual branch
+  even after a failed or cancelled upload. Preview with **Dry run** on and bootstrap off.
+  Inspect the report, enable publication and repeat with **Dry run** off. Paste the
+  review code to require the reviewed listings. Verify before resuming schedules.
+- **Rebuild missing state** if the first scan needs multiple passes. With both switches
+  off, uncheck **Dry run** to save progress only. Leave the code, restore and loss inputs
+  empty. Check bootstrap only if the branch has never existed. Repeat as needed, then
+  run a dry preview before enabling publication. Investigate persistent failures.
+- **Unexpected loss** of more than five listings and over a quarter of the previous
+  catalogue, or any unexplained drop to zero, blocks publication. Check every removal.
+  The guard discounts only exclusions matching the actual previous listing. If intentional,
+  preview with `allow_drop` checked, then repeat with the code and **Dry run** off.
+- **Rollback** with schedules paused. In **Code → catalogue → Commits**, copy the full
+  40-character SHA of a known-good snapshot. Enter it in `restore` for a dry run.
+  Use the current tip to reapply exclusions without scanning releases. Only first-parent
+  catalogue history qualifies. The workflow rebuilds under today's policy, checks current
+  repository identity, topic and fork eligibility and compares removals to the live tip.
+  It reuses historical package verdicts. Inspect old versions and digests. If a publisher
+  changed, opted out or cannot be verified, resolve that first or run fresh discovery.
+  If the loss guard stops the preview, inspect all removals and preview again with
+  `allow_drop` checked. Keep that selection for the confirmed run. Enable only publication
+  and repeat with the code, same inputs and **Dry run** off. A changed result appends a
+  restore commit. Verify as above. Fix the cause or exclude the bad version before
+  resuming discovery, which otherwise selects the latest qualifying release again.
+
+### What survives failure
+
+The branch is the durable list and history. There is no generated data on `main`.
+Actions artifacts are working data, **visible to repository readers**. Never include secrets.
+
+| Artifact | Retention | Purpose |
+|---|---|---|
+| `catalogue-state` | 14 days | `state.json` with package checks, queue, missing counts and validation times |
+| `catalogue-diagnostics` | 7 days | Reports and the preview JSON for dry runs |
+| `catalogue-public` | 1 day | Only the validated file for the same run's write job |
+
+Look back at most ten successful runs of this workflow at the same `main` revision.
+Only first attempts can supply state. Previews never supply it.
+The archive digest, structure, rules version and hash of the live file must match.
+A failed push leaves the old baseline. If a push succeeded before a later failure,
+use the actual branch tip. Missing, expired, corrupt or mismatched state triggers a full
+recheck from that tip. Never bootstrap after an outage or promote an old artifact.
+Partial scans save queue progress, missing counts and checks of new packages separately
+from the live rows. Reuse requires the same release, asset and tag key. Two missing
+responses normally confirm deletion. Losing state restarts that count. Discovery can
+propose removals after seven days without confirmation, but a degraded proposal never
+replaces the public catalogue.
+
+**Damaged branch** — Freeze both switches and have an administrator investigate the
+last push and permissions. For broken JSON or an oversized file, inspect the damaged
+commit in **Code → catalogue → Commits**. Verify its sole parent was published by the
+trusted workflow, then use that parent's SHA in the rollback procedure. This appends
+a reviewed repair, even when listings match. For extra files, an invalid schema,
+untrusted history or multiple damaged commits, keep publishing paused. Have maintainers
+review a targeted repair through protected `main` using a verified comparison snapshot
+and current policy. Never reset the branch to old, unfiltered bytes. Policy changes
+cannot purge public history or files players already downloaded.
+
+## Local checks
+
+Run from `catalogue/`. The CLI writes local files only. Set a read token in
+`GITHUB_TOKEN` for online commands (`check` can also run anonymously on small repositories).
+Use synthetic data for tests. A local offline restore reapplies exclusions
+without the hosted publisher check and cannot publish.
 
 ```sh
-python discover.py run --offline --previous snapshots/2026-12-14 --out snapshots/restored
+python discover.py check owner/name
+python discover.py run --previous snapshots/current --out snapshots/next --dry-run
+python discover.py run --offline --previous snapshots/earlier --out snapshots/restored
+python -m unittest -v
 ```
-
-Use the restored folder as `--previous` for the next normal run. `state.json` is optional:
-without it everything is simply revalidated in full.
-
-## The workflow
-
-[discover.yml](../.github/workflows/discover.yml) runs the same command hourly and on demand.
-
-- Scheduled runs do nothing until the repository variable `CATALOGUE_DISCOVERY_ENABLED` is
-  `true`. Manual runs default to a dry run.
-- Permissions are `contents: read` and `actions: read`. There is no publishing step. The
-  snapshot is stored as the `catalogue-snapshot` artifact, and the next run paginates all
-  matching artifacts to find the newest trusted one recorded on the default branch as its
-  previous snapshot. If that artifact exists but cannot be downloaded, the run fails instead of
-  continuing from an older one.
-- **First enable**: start the workflow by hand with *bootstrap* on and *dry run* off, read
-  the summary, and only then set `CATALOGUE_DISCOVERY_ENABLED`. Until a snapshot exists,
-  scheduled runs fail with "no previous snapshot". Snapshots expire after 90 days, so repeat
-  this step after a longer pause.
-- GitHub pauses schedules in repositories with no activity for 60 days and can delay them
-  under load. A failed run notifies the person who last edited the schedule.
-- The workflow token allows 1000 requests an hour. The run stops asking at 900 and keeps the
-  remaining listings as they were. The topic search may use at most a third of that, so it cannot
-  starve the rechecks. Listed repositories go before unlisted ones, and within
-  each group, as inside a collection, the least recently checked goes first. One repository
-  may use at most a quarter of the budget per run. A short budget therefore still reaches
-  every listing in turn, and unlisted repositories cannot crowd out listed ones.
-- This is a capacity limit, not a guarantee. One token allows roughly 900 requests an hour, an
-  unchanged mod costs one and a new release about seven. If "Last fully successful scan" keeps
-  falling behind, the catalogue has outgrown one token: several hundred large listed
-  collections, or one collection that needs more than a week of turns to check, would let
-  listings reach the 7-day limit. The loss guard then stops the run instead of publishing a
-  mass removal.
-- Many unlisted repositories that are expensive to check can delay *new* listings. Exclude
-  them by repository ID; excluded repositories cost no requests.
-
-## Limits worth knowing
-
-- A SHA-256 proves the file is the one the author uploaded. It says nothing about what the
-  code does. Listings are not reviewed. The DLL check only tells a .NET assembly from a native
-  library; .NET code can still do anything the server process can.
-- A catalogue with a single listing may become empty without tripping the loss guard, so its
-  author can opt out without a maintainer.
-- A dry run that fails writes `dry-run-last-failure.md`.
-- GitHub lookups by repository ID (`/repositories/<id>`) are how renames are followed. That
-  route is stable but not in GitHub's reference documentation.
-- Only the newest 1000 releases of a repository are read. A collection that lists more than
-  500 mods is refused as a whole.
-- When the request budget is short, a large catalogue is rechecked over several runs. Nothing
-  is delisted for that reason until the 7-day limit.

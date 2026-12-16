@@ -33,4 +33,11 @@ Follow the [security policy](SECURITY.md) to report vulnerabilities or exposed d
 
 Do not submit mod binaries or listings here. Keep releases in their source repositories.
 Catalogue tests must stay offline and must never execute a mod. Discovery tests use the
-fake GitHub in `catalogue/test_discover.py`; add a case there for every new rule or failure mode.
+fake GitHub in `catalogue/test_discover.py`. Publication tests in `catalogue/test_publication.py`
+also require Git and use disposable, file-only remotes. Add a regression for each new rule
+or failure mode. Keep generated data out of pull requests. Only the
+[publication workflow](catalogue/MAINTAINERS.md) writes the `catalogue` branch.
+
+Actions uses [requirements-ci.txt](catalogue/requirements-ci.txt) for both jobs that
+run the validator. When changing the Python version or dependencies, review the complete
+dependency set and update the SHA-256 hashes for the Linux x86-64 wheels together.

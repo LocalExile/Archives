@@ -12,7 +12,7 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import discover
 import github
@@ -169,6 +169,15 @@ class World:
                     if isinstance(asset, dict) and asset.get("id") in self.assets and not asset.get("fixed"):
                         asset["size"] = len(self.assets[asset["id"]])
             return reply(repo["releases"][(page - 1) * size:page * size])
+        if rest.startswith("/releases/tags/"):
+            tag = unquote(rest[len("/releases/tags/"):])
+            for release in repo["releases"]:
+                if release.get("tag_name") == tag and not release.get("draft"):
+                    for asset in release.get("assets") or []:
+                        if isinstance(asset, dict) and asset.get("id") in self.assets and not asset.get("fixed"):
+                            asset["size"] = len(self.assets[asset["id"]])
+                    return reply(release)
+            return reply({"message": "Not Found"}, 404)
         if rest.startswith("/git/ref/tags/"):
             sha = repo["tags"].get(rest[len("/git/ref/tags/"):])
             return reply({"object": {"sha": sha}}) if sha else reply({"message": "Not Found"}, 404)
@@ -1620,6 +1629,77 @@ class HardeningTests(unittest.TestCase):
             self.assertEqual(upgrade_report["status"], "ok")
             self.assertEqual(world.downloads(), 3)
             self.assertEqual(upgraded["mods"], second["mods"])
+
+    def test_release_cap_gate_bools_and_crlf_byte_limit(self):
+        # 1. Previously listed mods aged past the 1000-release scan cap stay listed via tag lookup.
+        world = example_world()
+        catalogue, state, _ = world.scan()
+        tag_calls = []
+        orig_call = World.__call__
+
+        def spy(self_world, url, headers, limit):
+            if "/releases/tags/" in url:
+                tag_calls.append(url)
+            return orig_call(self_world, url, headers, limit)
+
+        # Exactly 1000 releases with both collection mods inside the window: zero tag fallbacks.
+        filler = [{"id": 20000 + n, "tag_name": f"other-v{n}.0.0", "draft": False,
+                   "prerelease": False, "assets": []} for n in range(998)]
+        world.repos[102]["releases"] = filler + world.repos[102]["releases"]
+        with mock.patch.object(World, "__call__", spy):
+            exact, state, report = world.scan(catalogue, state, now=NOW + timedelta(hours=1))
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual(len(exact["mods"]), 3)
+        self.assertEqual(tag_calls, [])
+
+        # Push orchard 1.0.0 and winter 1.0.0 past #1000 and add an older winter 0.9.0 on page 1.
+        extra = [{"id": 30000 + n, "tag_name": f"other-v{998 + n}.0.0", "draft": False,
+                  "prerelease": False, "assets": []} for n in range(5)]
+        world.repos[102]["releases"] = extra + world.repos[102]["releases"]
+        world.publish(102, manifest("winter", version="0.9.0"), "mods/winter/", kind="project")
+        before_downloads = world.downloads()
+        with mock.patch.object(World, "__call__", spy):
+            kept, state, report = world.scan(exact, state, now=NOW + timedelta(hours=2))
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual(world.downloads(), before_downloads)
+        self.assertEqual(sorted(t.rsplit("/", 1)[-1] for t in tag_calls), ["orchard-v1.0.0", "winter-v1.0.0"])
+        by_id = {(r["repositoryId"], r["id"]): r["version"] for r in kept["mods"]}
+        self.assertEqual(by_id[(102, "orchard")], "1.0.0")
+        self.assertEqual(by_id[(102, "winter")], "1.0.0")
+
+        # Deleting a release beyond #1000 returns 404 from the tag lookup and removes it cleanly.
+        world.repos[102]["releases"] = [r for r in world.repos[102]["releases"] if r["tag_name"] != "orchard-v1.0.0"]
+        after_del, state, report = world.scan(kept, state, now=NOW + timedelta(hours=3))
+        self.assertEqual(report["status"], "ok")
+        self.assertNotIn((102, "orchard"), {(r["repositoryId"], r["id"]) for r in after_del["mods"]})
+        self.assertIn((102, "winter"), {(r["repositoryId"], r["id"]) for r in after_del["mods"]})
+
+        # A transient 503 on the tag lookup degrades and retains winter instead of removing it.
+        world.broken["/releases/tags/winter-v1.0.0"] = reply({}, 503)
+        degraded, _, report = world.scan(after_del, state, now=NOW + timedelta(hours=4))
+        self.assertEqual(report["status"], "degraded")
+        self.assertIn((102, "winter"), {(r["repositoryId"], r["id"]) for r in degraded["mods"]})
+
+        # 2. Missing or non-boolean fork/archived/disabled flags fail closed as Unavailable.
+        base_meta = dict(example_world().repos[101]["meta"])
+        for flag in ("fork", "archived", "disabled"):
+            for bad in ({**base_meta, flag: None}, {**base_meta, flag: "false"},
+                        {k: v for k, v in base_meta.items() if k != flag}):
+                with self.subTest(flag=flag, present=flag in bad, val=bad.get(flag)):
+                    with self.assertRaises(github.Unavailable):
+                        discover.gate(bad, policy())
+
+        # 3. discover.load_previous() enforces the 10 MiB byte limit without CRLF shrinkage.
+        text = discover.dump(catalogue)
+        pad_lines = ((10 << 20) - len(text.encode("utf-8"))) // 2 + 10
+        crlf_bytes = text.encode("utf-8") + b"\r\n" * pad_lines
+        self.assertGreater(len(crlf_bytes), 10 << 20)
+        self.assertLessEqual(len(crlf_bytes.replace(b"\r\n", b"\n")), 10 << 20)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "catalogue.json").write_bytes(crlf_bytes)
+            with self.assertRaises(discover.RunFailed):
+                discover.load_previous(folder)
 
 
 if __name__ == "__main__":

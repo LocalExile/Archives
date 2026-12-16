@@ -7,6 +7,8 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
+from feed import MAX_BYTES, Oversize
+
 ROOT = Path(__file__).parent
 SCHEMA = json.loads((ROOT / "catalogue.schema.json").read_text("utf-8"))
 Draft202012Validator.check_schema(SCHEMA)
@@ -42,6 +44,8 @@ def check_json(value, depth=0):
 
 
 def read_catalogue(text):
+    if len(text.encode("utf-8")) > MAX_BYTES:
+        raise Oversize("catalogue exceeds Waypoint's 10 MiB UTF-8 limit")
     try:
         data = json.loads(text, object_pairs_hook=unique_object,
                           parse_constant=invalid_constant)
@@ -77,7 +81,7 @@ def read_catalogue(text):
             raise ValueError(f"mods[{index}]: expected integer release metadata")
         if "publishedUtc" in mod:
             datetime.strptime(mod["publishedUtc"], "%Y-%m-%dT%H:%M:%SZ")
-        if name == "localexile/localexile-mods" or mod["id"] in mod["depends"]:
+        if repo == 1449354012 or name == "localexile/localexile-mods" or mod["id"] in mod["depends"]:
             raise ValueError(f"mods[{index}]: official repository or self-dependency")
         if owners.setdefault(owner, login) != login or logins.setdefault(login, owner) != owner:
             raise ValueError(f"mods[{index}]: inconsistent publisher identity")
@@ -98,7 +102,7 @@ def main(argv=None):
     parser.add_argument("catalogue", type=Path, help="Catalogue JSON file")
     args = parser.parse_args(argv)
     try:
-        snapshot = read_catalogue(args.catalogue.read_text("utf-8"))
+        snapshot = read_catalogue(args.catalogue.read_bytes().decode("utf-8"))
     except (ValueError, OSError) as error:
         sys.exit(f"Invalid catalogue: {error}")
     print(f"Valid v1 catalogue, {len(snapshot['mods'])} listings")

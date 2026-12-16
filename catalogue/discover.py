@@ -158,7 +158,8 @@ def identity(meta):
 def gate(meta, policy, require_topic=True):
     """Raise Skip unless this repository may be listed at all."""
     name, repo, _ = identity(meta)
-    if type(meta.get("private")) is not bool or not isinstance(meta.get("topics"), list):
+    if (any(type(meta.get(k)) is not bool for k in ("private", "fork", "archived", "disabled"))
+            or not isinstance(meta.get("topics"), list)):
         raise Unavailable("GitHub returned an incomplete repository record")  # never read as an opt-out
     if repo in policy["official"] or name.lower() == "localexile/localexile-mods":
         raise Skip("official", "official mods are served by the LocalExile-Mods feed, not the community catalogue")
@@ -176,6 +177,20 @@ def gate(meta, policy, require_topic=True):
         raise Skip("opted-out", f"the repository does not have the {TOPIC} topic")
 
 
+def _release_record(item):
+    assets = item.get("assets") if isinstance(item, dict) else None
+    # An incomplete record is GitHub's problem, never evidence against the author.
+    if (not isinstance(assets, list) or type(item.get("id")) is not int
+            or not isinstance(item.get("tag_name"), str)
+            or type(item.get("draft")) is not bool or type(item.get("prerelease")) is not bool
+            or not all(isinstance(a, dict) and type(a.get("id")) is int
+                       and isinstance(a.get("name"), str)
+                       and isinstance(a.get("state"), str) and type(a.get("size")) is int
+                       for a in assets)):
+        raise Unavailable("GitHub returned an incomplete release record")
+    return item
+
+
 def releases_of(gh, base, notes):
     found, seen = [], set()
     for page in range(1, MAX_RELEASE_PAGES + 1):
@@ -187,23 +202,25 @@ def releases_of(gh, base, notes):
         if not isinstance(batch, list):
             raise Unavailable("GitHub returned an unexpected release list")
         for item in batch:
-            assets = item.get("assets") if isinstance(item, dict) else None
-            # An incomplete record is GitHub's problem, never evidence against the author.
-            if (not isinstance(assets, list) or type(item.get("id")) is not int
-                    or not isinstance(item.get("tag_name"), str)
-                    or type(item.get("draft")) is not bool or type(item.get("prerelease")) is not bool
-                    or not all(isinstance(a, dict) and type(a.get("id")) is int
-                               and isinstance(a.get("name"), str)
-                               and isinstance(a.get("state"), str) and type(a.get("size")) is int
-                               for a in assets)):
-                raise Unavailable("GitHub returned an incomplete release record")
+            _release_record(item)
             if item["id"] not in seen:
                 seen.add(item["id"])
                 found.append(item)
         if len(batch) < 50:
-            return found
+            return found, False
     notes.append((None, None, "note", "only the newest 1000 releases were examined"))
-    return found
+    return found, True
+
+
+def release_by_tag(gh, base, tag):
+    """Look up a previously listed release by tag when the 1000-release scan cap was reached."""
+    try:
+        item = gh.json(f"{base}/releases/tags/{quote(tag, safe='')}", limit=16 << 20)
+    except NotFound:
+        return None
+    except TooLarge as error:
+        raise Unavailable("the release could not be read") from error
+    return _release_record(item)
 
 
 def tag_commit(gh, base, tag):
@@ -357,8 +374,8 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
 def evaluate(gh, meta, policy, cache):
     """Validate every mod of one repository independently.
 
-    cache is {"keys": {mod: [key, fields]}, "rejects": {key: reason}, "checked": {mod: time}} from
-    the previous run. Returns (layout, {mod: (fields, key)}, notes, rejects, pending). notes are (mod, version,
+    cache holds package checks ("keys"), public rows ("live"), rejects and check times.
+    Returns (layout, {mod: (fields, key)}, notes, rejects, pending). notes are (mod, version,
     status, reason). pending lists mods GitHub could not answer for in this run.
     """
     base = "/repos/" + meta["full_name"]
@@ -390,7 +407,8 @@ def evaluate(gh, meta, policy, cache):
         else:
             valid.append(mod_id)
     candidates = {mod_id: [] for mod_id in valid}
-    for release in releases_of(gh, base, notes):
+    releases, truncated = releases_of(gh, base, notes)
+    for release in releases:
         tag = release.get("tag_name")
         match = TAG.fullmatch(tag) if isinstance(tag, str) else None
         if match and match[1] in candidates and not release.get("draft") and not release.get("prerelease"):
@@ -415,14 +433,29 @@ def evaluate(gh, meta, policy, cache):
             notes.append((mod_id, None, "excluded",
                           "excluded by maintainers: " + policy["mods"][meta["id"], mod_id]))
             continue
-        ordered = sorted(candidates[mod_id], key=lambda c: (c[0], c[1]), reverse=True)
-        if not ordered:
-            notes.append((mod_id, None, "skipped", f"no published stable release tagged {mod_id}-v<version>"))
         try:
+            mod_candidates = list(candidates[mod_id])
+            known = cache["keys"].get(mod_id)
+            if truncated and known:
+                # An incomplete run may have checked a replacement that was never published.
+                # Keep the live tag eligible even if the author has withdrawn that replacement.
+                seen = {r["id"] for _, _, r in mod_candidates}
+                rows = (known[1], cache["live"].get(mod_id))
+                missing = {row["version"] for row in rows if row and row["releaseId"] not in seen}
+                for version in sorted(missing):
+                    tag = f"{mod_id}-v{version}"
+                    extra = release_by_tag(gh, base, tag)
+                    if (extra and extra["id"] not in seen and extra["tag_name"] == tag
+                            and not extra["draft"] and not extra["prerelease"] and TAG.fullmatch(tag)):
+                        mod_candidates.append((tuple(map(int, version.split("."))), version, extra))
+                        seen.add(extra["id"])
+            ordered = sorted(mod_candidates, key=lambda c: (c[0], c[1]), reverse=True)
+            if not ordered:
+                notes.append((mod_id, None, "skipped", f"no published stable release tagged {mod_id}-v<version>"))
             for _, version, release in ordered[:MAX_TRIES]:
                 try:
                     accepted[mod_id] = check_release(gh, base, layout, mod_id, version, release, policy,
-                                                     cache["keys"].get(mod_id), cache["rejects"], rejects)
+                                                     known, cache["rejects"], rejects)
                     notes.append((mod_id, version, "accepted", "qualifies"))
                     break
                 except Reject as error:
@@ -488,12 +521,33 @@ def row_of(name, repo, owner, layout, fields):
     return row
 
 
+def guard_loss(policy, previous, rows, report, *, allow_drop=False, protect_last=False):
+    """Compare identities, including the exact release that was excluded, against the chosen baseline."""
+    if previous is None or allow_drop:
+        return
+    current = {(row["repositoryId"], row["id"]) for row in rows}
+    old = previous["mods"]
+    # An exclusion of an older candidate does not explain the loss of the listed release.
+    lost = sum((row["repositoryId"], row["id"]) not in current and not excluded(policy, row)
+               for row in old)
+    if lost > max(5, len(old) // 4) or (lost and not rows and (protect_last or len(old) > 1)):
+        raise RunFailed(f"{lost} of {len(old)} listings would disappear in one run; "
+                        "check the report, then rerun with --allow-drop if this is expected", report=report)
+
+
 def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_drop=False):
     """One discovery pass. Returns (catalogue, state, report) or raises RunFailed.
 
     previous is the last good catalogue (or None) and state its companion (or None).
     Nothing is written here, so an interrupted or failed run leaves the last snapshot alone.
     """
+    catalogue, state, report = scan(gh, policy, previous, state, now, offline, bootstrap)
+    guard_loss(policy, previous, catalogue["mods"], report, allow_drop=allow_drop)
+    return catalogue, state, report
+
+
+def scan(gh, policy, previous, state, now, offline=False, bootstrap=False):
+    """Build a proposal. Callers apply guard_loss against the snapshot they would replace."""
     stamp = now.strftime(STAMP)
     if previous is None and not bootstrap:
         raise RunFailed("no previous snapshot was supplied; pass --bootstrap to start a new catalogue")
@@ -584,7 +638,10 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
             name, _, owner = identity(meta)
             gate(meta, policy)
             cache = {"keys": {mod: [memory.get("keys", {}).get(mod), mine[mod]] for mod in mine},
-                     "rejects": memory.get("rejects", {}), "checked": checked}
+                     "live": mine, "rejects": memory.get("rejects", {}), "checked": checked}
+            # A prior, incomplete scan may already have checked a replacement package.
+            # Use its own fields only if check_release finds the exact same release again.
+            cache["keys"].update(memory.get("staged", {}))
             layout, accepted, notes, rejects, pending = evaluate(gh, meta, policy, cache)
         except NotFound:
             misses = memory.get("misses", 0) + 1
@@ -592,6 +649,8 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
                 keep("GitHub reported the repository missing once; it is removed if that happens again", misses=misses)
             else:
                 note(repo, name, None, None, "removed", "the repository no longer exists or is no longer public")
+                if mine:  # Another outage may prevent publishing this removal until a later run.
+                    new_state[str(repo)] = {"triedUtc": stamp, "misses": GONE_RUNS, "checked": checked}
             continue
         except (Unavailable, TooLarge, KeyError, TypeError, AttributeError, ValueError) as error:
             # Malformed GitHub data is treated like an outage: keep what was already validated.
@@ -623,6 +682,9 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
                                 "misses": 0, "keys": keys,
                                 "checked": {**waiting, **{mod: stamp for mod in done}},
                                 "rejects": dict(list(merged.items())[-3 * MAX_COLLECTION:])}
+        staged = {m: memory["staged"][m] for m in pending if m in memory.get("staged", {})}
+        if staged:
+            new_state[str(repo)]["staged"] = staged
 
     if not offline:
         gh.max_requests = budget
@@ -657,7 +719,29 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
     except ValueError as error:
         raise RunFailed(f"the generated snapshot failed catalogue v1 validation: {error}") from error
 
-    new_rows = {order(row): row for row in rows}
+    # "ok" means every repository gave a complete, fresh answer in this run.
+    status = "offline" if offline else "degraded" if search_detail or unconfirmed else "ok"
+    full = stamp if status == "ok" else (state or {}).get("lastFullSuccessUtc")
+    counts = {name: sum(e["status"] == name for e in entries)
+              for name in ("accepted", "retained", "skipped", "excluded", "removed", "deferred")}
+    spent = gh and gh.exhausted
+    report = {
+        "version": 1, "generatedUtc": stamp, "status": status, "listed": len(rows),
+        "search": {"complete": not search_detail, "found": len(found), "detail": search_detail},
+        "requests": gh.requests if gh else 0, "stopped": spent or None,
+        "previousGeneratedUtc": (previous or {}).get("generatedUtc"), "lastFullSuccessUtc": full,
+        "counts": counts,
+        "changes": changes_since(previous, rows),
+        "entries": sorted(entries, key=lambda e: (e["repositoryId"], e["mod"] or "", e["version"] or "")),
+    }
+    return catalogue, {"version": 1, "rulesVersion": RULES_VERSION,
+                       "catalogueSha256": hashlib.sha256(text.encode()).hexdigest(),
+                       "lastFullSuccessUtc": full, "repos": new_state}, report
+
+
+def changes_since(previous, rows):
+    old_rows = {(r["repositoryId"], r["id"]): r for r in (previous or {"mods": []})["mods"]}
+    new_rows = {(r["repositoryId"], r["id"]): r for r in rows}
     changes = []
     for key in sorted(set(old_rows) | set(new_rows)):
         old, new = old_rows.get(key), new_rows.get(key)
@@ -672,30 +756,8 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
             changes.append((key, "updated", f"{old['version']} -> {new['version']}"))
         elif (old["assetId"], old["sha256"]) != (new["assetId"], new["sha256"]):
             changes.append((key, "asset-replaced", f"version {new['version']} now has a different package"))
-    # "ok" means every repository gave a complete, fresh answer in this run.
-    status = "offline" if offline else "degraded" if search_detail or unconfirmed else "ok"
-    full = stamp if status == "ok" else (state or {}).get("lastFullSuccessUtc")
-    counts = {name: sum(e["status"] == name for e in entries)
-              for name in ("accepted", "retained", "skipped", "excluded", "removed", "deferred")}
-    spent = gh and gh.exhausted
-    report = {
-        "version": 1, "generatedUtc": stamp, "status": status, "listed": len(rows),
-        "search": {"complete": not search_detail, "found": len(found), "detail": search_detail},
-        "requests": gh.requests if gh else 0, "stopped": spent or None,
-        "previousGeneratedUtc": (previous or {}).get("generatedUtc"), "lastFullSuccessUtc": full,
-        "counts": counts,
-        "changes": [{"repositoryId": key[0], "mod": key[1], "change": change, "detail": detail}
-                    for key, change, detail in changes],
-        "entries": sorted(entries, key=lambda e: (e["repositoryId"], e["mod"] or "", e["version"] or "")),
-    }
-    # Only an exclusion of the previous listing explains its loss, not one of an older candidate.
-    lost = [key for key, old in old_rows.items() if key not in new_rows and not excluded(policy, old)]
-    if not allow_drop and (len(lost) > max(5, len(old_rows) // 4) or (len(old_rows) > 1 and not rows and lost)):
-        raise RunFailed(f"{len(lost)} of {len(old_rows)} listings would disappear in one run; "
-                        "check the report, then rerun with --allow-drop if this is expected", report=report)
-    return catalogue, {"version": 1, "rulesVersion": RULES_VERSION,
-                       "catalogueSha256": hashlib.sha256(text.encode()).hexdigest(),
-                       "lastFullSuccessUtc": full, "repos": new_state}, report
+    return [{"repositoryId": key[0], "mod": key[1], "change": change, "detail": detail}
+            for key, change, detail in changes]
 
 
 # ---- output ------------------------------------------------------------------------------
@@ -756,7 +818,13 @@ def usable_state(state, text):
         for stamp in [state["lastFullSuccessUtc"]] + [m.get("triedUtc") for m in state["repos"].values()]:
             if stamp is not None:
                 datetime.strptime(stamp, STAMP)
-        for memory in state["repos"].values():
+        for repo, memory in state["repos"].items():
+            for mod, (key, row) in memory.get("staged", {}).items():
+                mods.check_row(row)
+                if (str(row["repositoryId"]) != repo or row["id"] != mod or not isinstance(key, list)
+                        or len(key) != 9 or key[:2] != [row["layout"], f"{mod}-v{row['version']}"]
+                        or key[3:5] != [row["releaseId"], row["assetId"]] or mod in memory.get("keys", {})):
+                    return None
             for stamp in memory.get("checked", {}).values():
                 datetime.strptime(stamp, STAMP)
             if (type(memory.get("misses", 0)) is not int or not 0 <= memory.get("misses", 0) <= GONE_RUNS
@@ -764,7 +832,7 @@ def usable_state(state, text):
                     or not all(isinstance(v, str) for v in memory.get("rejects", {}).values())):
                 return None
         return state
-    except (KeyError, TypeError, AttributeError, ValueError):
+    except (KeyError, TypeError, AttributeError, ValueError, Reject):
         return None
 
 
@@ -773,7 +841,7 @@ def load_previous(folder):
     if folder is None:
         return None, None
     try:
-        text = (folder / "catalogue.json").read_text("utf-8")
+        text = (folder / "catalogue.json").read_bytes().decode("utf-8")
         catalogue = read_catalogue(text)
     except (OSError, ValueError) as error:
         raise RunFailed(f"the previous snapshot in {folder} cannot be used: {error}") from error
@@ -833,7 +901,7 @@ def command_check(args):
         name = identity(meta)[0]
         print(f"{name} (repository ID {meta['id']}, publisher ID {meta['owner']['id']})")
         gate(meta, policy, require_topic=False)
-        layout, accepted, notes, _, pending = evaluate(gh, meta, policy, {"keys": {}, "rejects": {}})
+        layout, accepted, notes, _, pending = evaluate(gh, meta, policy, {"keys": {}, "live": {}, "rejects": {}})
     except NotFound:
         sys.exit("GitHub cannot find that public repository. Check the spelling and that it is public.")
     except Skip as error:

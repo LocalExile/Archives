@@ -3,11 +3,11 @@
 You keep your mod in your own public GitHub repository. You never send it to LocalExile,
 register it anywhere or use a particular template. A scheduled job finds repositories that
 carry the GitHub topic `localexile-mod`, checks their latest release and adds the ones that
-pass to the catalogue that Waypoint and the Archives website read.
+pass to the community catalogue in Waypoint.
 
-> **Listings are not live yet.** Discovery is being introduced in stages. You can prepare
-> and check your repository today. Nothing appears in Waypoint or on the website until the
-> scheduled scan is switched on.
+> **Rollout** depends on maintainers enabling publication. You can check your repository
+> before the [feed](https://raw.githubusercontent.com/LocalExile/Archives/catalogue/catalogue.json)
+> goes live. Website browsing is a separate project.
 
 The catalogue only covers **server-side** mods for now. A mod whose `mod.json` has a
 `nativeClient` section is not listed. Neither is a release ZIP that contains a `client/`
@@ -123,7 +123,8 @@ token, `check` allows up to 4,000 requests by default (raise with `--max-request
 ## 4. Opt in
 
 Open your repository on GitHub, click the gear beside **About**, add the topic
-`localexile-mod` and save. The next scan picks it up. Nothing else is required.
+`localexile-mod` and save. A successful scan can then pick it up when discovery is enabled.
+Listings, release descriptions and previous versions of the feed are public.
 
 ## Updates, opting out and identity
 
@@ -131,10 +132,10 @@ Open your repository on GitHub, click the gear beside **About**, add the topic
   the highest valid stable version. Only the three newest releases of a mod are examined: if
   the newest has a problem, the next valid one of those stays listed. Do not replace the ZIP
   or move the tag of an existing release; publish a new version.
-- **Opt out**: remove the topic. The listing disappears at the next scan that reaches your
-  repository. Copies that players
-  already installed stay on their machines. Archiving the repository also removes the listing
-  at the next scan. Deleting it or making it private removes the listing within two scans.
+- **Opt out** by removing the topic or archiving the repository. For deleted or private
+  repositories discovery normally needs two missing responses. Changes appear after the
+  next successful publication and cache refresh. Outages or review of unusually large
+  removals can delay that. Previous snapshots and installed copies remain.
 - **Remove one mod from a collection**: delete its row from `mods.json`.
 - **Renaming or transferring the repository** is safe. Listings follow GitHub's permanent
   repository number, not the name. A transfer to a different owner is recorded as a change

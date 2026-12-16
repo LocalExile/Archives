@@ -1,9 +1,11 @@
 # LocalExile community catalogue
 
-This directory defines the v1 catalogue file for Waypoint and holds the discovery job that
-generates it from public GitHub repositories. Discovery is prepared but not yet scheduled or
-published, so adding a topic today does not make a mod appear in Browse.
-LocalExile-Mods keeps its existing index and release process.
+This directory defines the Waypoint v1 community catalogue and generates it from public
+GitHub repositories. Discovery and publication are off by default. Once enabled, the
+only file on the `catalogue` branch is served anonymously at
+[catalogue.json](https://raw.githubusercontent.com/LocalExile/Archives/catalogue/catalogue.json).
+A 404 means unpublished. A valid snapshot with zero mods is an available, empty catalogue.
+LocalExile-Mods keeps its own `mods.json`, `releases.json` and release process.
 
 - Mod authors: start with the [author guide](AUTHORS.md) and `python discover.py check`.
 - Maintainers: see [operating discovery](MAINTAINERS.md) for runs, exclusions and rollback.
@@ -20,7 +22,7 @@ LocalExile-Mods keeps its existing index and release process.
    The archive root is the installed mod folder with its matching manifest, scripts or compiled
    server assembly, and any required settings and data. Do not wrap it in another directory.
    Supply a SHA-256 via the GitHub asset digest or a matching `<id>-<version>.zip.sha256` companion.
-4. When discovery opens, add the GitHub topic `localexile-mod` to opt the repository in.
+4. Add the GitHub topic `localexile-mod` to opt the repository in.
    Removing it requests delisting. Existing installations remain in place.
 
 A collection releases each mod separately. A development branch, draft, prerelease, missing
@@ -66,7 +68,7 @@ stay outside this community format. Official and manually selected repositories 
   arbitrary download URLs, official status or native metadata from the community feed.
   A digest describes file integrity. It does not certify the publisher or code.
 - Emit UTF-8 JSON with integer version 1, UTC creation time to whole seconds and at most
-  10,000 listings. Limit nesting to 64 containers and use valid Unicode. Never truncate
+  10,000 listings and 10 MiB (10,485,760 bytes). Limit nesting to 64 containers. Never truncate
   a scan to fit. Reject duplicate properties, malformed
   entries and unsupported versions as a whole. Readers may ignore new informational fields.
   Changes to required behaviour need a new format version. A valid empty example alone
@@ -92,7 +94,7 @@ under Waypoint's `tests/Waypoint.Tests/Catalogue/`. Each rejection replaces one 
 the snapshot or its first mod. From the `catalogue/` directory, compare both copies
 (line endings ignored) with `python check_waypoint.py <Waypoint-checkout>` and run both suites when changing v1.
 The schema covers structure. The validator also checks the JSON encoding, integer tokens,
-actual calendar dates, publisher consistency, reserved official name and cross-field rules.
+actual calendar dates, publisher consistency, reserved official name and ID and cross-field rules.
 Identity checks only establish internal consistency. Discovery takes identities from GitHub's
 own answers and keeps the official repository out by its numeric ID in `policy.json`,
 including after renames and transfers.
