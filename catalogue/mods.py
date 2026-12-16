@@ -428,8 +428,6 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
     for info in infos:
         name = info.filename
         low = name.lower()
-        if low.endswith(NATIVE):
-            raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
         need = name == "mod.json" or (not name.endswith("/") and low.endswith(".dll"))
         content = _verify_entry(data, info, bounds[id(info)], remaining, capture=need)
         remaining -= info.file_size
@@ -443,6 +441,10 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
     except UnicodeDecodeError as error:
         raise Reject("mod.json in the ZIP is not UTF-8 text") from error
     packed = listing_meta(manifest, mod_id, version, "mod.json in the ZIP")
+    # A packaged client declaration takes precedence over ordinary binary rejection.
+    for name in files:
+        if name.lower().endswith(NATIVE):
+            raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
     different = [field for field in META if packed[field] != meta[field]]
     if assembly_of(manifest, mod_id, "mod.json in the ZIP") != assembly:
         different.append("assembly")

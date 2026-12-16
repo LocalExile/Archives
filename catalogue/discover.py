@@ -33,7 +33,7 @@ MAX_ID = (1 << 63) - 1
 OPTIONAL = ("publishedUtc", "zipBytes", "downloadCount", "notes")
 MAX_NOTES = 4096
 NOTES_STRIP = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
-RULES_VERSION = 2      # bump whenever validation semantics change so cached verdicts revalidate
+RULES_VERSION = 3      # bump whenever validation semantics change so cached verdicts revalidate
 MAX_COLLECTION = 500   # a collection index listing more mods than this is refused
 MAX_RELEASE_PAGES = 20  # newest 1000 releases of one repository
 MAX_TRIES = 3          # newest releases examined per mod in one run
@@ -338,15 +338,20 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
             asset_error = Reject(f"{zip_name} must be between 1 byte and 64 MiB")
         else:
             if companion:
-                raw = download(gh, base, companion, 4096, zip_name + ".sha256")
-                text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace")
-                stated = re.search(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])", text)
-                if not stated:
-                    asset_error = Reject(f"{zip_name}.sha256 must contain the 64-character SHA-256 of the ZIP as plain text")
-                elif digest and stated[0].lower() != digest:
-                    asset_error = Reject(f"{zip_name}.sha256 disagrees with the digest GitHub recorded for the ZIP")
+                try:
+                    raw = download(gh, base, companion, 4096, zip_name + ".sha256")
+                except Reject as error:
+                    # An oversized sidecar must not hide a tagged client declaration.
+                    asset_error = error
                 else:
-                    digest = stated[0].lower()
+                    text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace")
+                    stated = re.search(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])", text)
+                    if not stated:
+                        asset_error = Reject(f"{zip_name}.sha256 must contain the 64-character SHA-256 of the ZIP as plain text")
+                    elif digest and stated[0].lower() != digest:
+                        asset_error = Reject(f"{zip_name}.sha256 disagrees with the digest GitHub recorded for the ZIP")
+                    else:
+                        digest = stated[0].lower()
             if asset_error is None and not DIGEST.fullmatch(digest):
                 asset_error = Reject(f"no SHA-256 for {zip_name}: re-upload the ZIP so GitHub records a digest, "
                                      f"or attach {zip_name}.sha256")

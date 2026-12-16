@@ -339,6 +339,31 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
         self.assertNotIn("older releases", str(found(report, 102, "orchard")))
 
+    def test_client_declarations_survive_other_package_errors(self):
+        data = manifest(version="2.0.0")
+        client = dict(data, nativeClient={"required": True})
+        for fault in ("oversize checksum", "exe first", "exe last"):
+            for declares_client in (True, False):
+                with self.subTest(fault=fault, client=declares_client):
+                    world = example_world()
+                    previous, state, _ = world.scan()
+                    tagged = client if declares_client else data
+                    if fault == "oversize checksum":
+                        world.publish(102, tagged, "mods/orchard/", companion=b"x" * 4097)
+                        reason = "larger than allowed"
+                    else:
+                        package = {"mod.json": json.dumps(tagged).encode(), "Main.cs": b"", "helper.exe": b""}
+                        if fault == "exe first":
+                            package = dict(reversed(package.items()))
+                        world.publish(102, data, "mods/orchard/", package=package)
+                        reason = "native binaries"
+                    for _ in range(2):  # fresh verdict, then cached rejection
+                        previous, state, report = world.scan(previous, state)
+                        self.assertEqual(report["status"], "ok")
+                        self.assertEqual((102, "orchard", "1.0.0") in listed(previous), not declares_client)
+                        self.assertIn("nativeClient" if declares_client else reason,
+                                      str(found(report, 102, "orchard")))
+
     def test_tagged_client_beats_asset_faults_and_sha256_exclusion_matches_cache(self):
         mutations = (
             ("missing_zip", lambda w: w.repos[102]["releases"][0]["assets"].clear()),
