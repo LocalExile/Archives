@@ -1,5 +1,118 @@
 {
   "version": 1,
-  "generatedUtc": "2026-12-16T02:19:33Z",
-  "mods": []
+  "generatedUtc": "2026-12-16T04:52:12Z",
+  "mods": [
+    {
+      "repository": "marshmellion/EXile-Mods-Repository",
+      "repositoryId": 1464533222,
+      "ownerId": 14154274,
+      "layout": "collection",
+      "id": "harvestcrafts",
+      "name": "Classic Harvest Crafts",
+      "author": "marshmellion",
+      "description": "Restores classic pre-3.12 Harvest crafting bench options (Augment, Remove, Remove/Add, Remove Non-X/Add X, Keep Prefixes/Suffixes, Lucky Rerolls, Fracture, and more) via /hc commands at the Horticrafting Station. Works on official LocalExile main (0.8.0-beta+).",
+      "version": "2.0.0",
+      "kind": "feature",
+      "type": "script",
+      "settings": true,
+      "depends": [
+        "Game"
+      ],
+      "leagues": "all",
+      "compatibleClientVersions": [
+        "0.8.0-beta"
+      ],
+      "releaseId": 481184023,
+      "assetId": 878146979,
+      "sha256": "8ce5608efb7dbb6b6b764817a025e14a4584d07b4cafe5c024b26995c06c538e",
+      "publishedUtc": "2026-12-14T06:14:41Z",
+      "zipBytes": 7355,
+      "downloadCount": 41,
+      "notes": "Classic Harvest Crafts 2.0.0: Restores classic pre-3.12 Harvest crafting bench options (Augment, Remove, Remove/Add, Remove Non-X/Add X, Keep Prefixes/Suffixes, Lucky Rerolls, Fracture, and more) via /hc commands at the Horticrafting Station. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `harvestcrafts-2.0.0.zip` into `Mods/Binaries/harvestcrafts/` of your LocalExile."
+    },
+    {
+      "repository": "marshmellion/EXile-Mods-Repository",
+      "repositoryId": 1464533222,
+      "ownerId": 14154274,
+      "layout": "collection",
+      "id": "minionsrebuffed",
+      "name": "Minions Rebuffed",
+      "author": "marshmellion",
+      "description": "Restores pre-3.19 Spectre levels and Minion damage/life scaling, pre-3.15 Minion Damage Support, lets minion kills count as yours, and lets you raise any monster corpse (including uniques and bosses) with /spectre. Works on official LocalExile main (0.8.0-beta+).",
+      "version": "2.0.0",
+      "kind": "feature",
+      "type": "script",
+      "settings": true,
+      "depends": [
+        "Game"
+      ],
+      "leagues": "all",
+      "compatibleClientVersions": [
+        "0.8.0-beta"
+      ],
+      "releaseId": 481183994,
+      "assetId": 878146856,
+      "sha256": "ffa2d861002dc5285a011b56d675b268c57da6da9d3be32bcd4d4e17d92bebad",
+      "publishedUtc": "2026-12-14T06:14:38Z",
+      "zipBytes": 5768,
+      "downloadCount": 37,
+      "notes": "Minions Rebuffed 2.0.0: Restores pre-3.19 Spectre levels and Minion damage/life scaling, pre-3.15 Minion Damage Support, lets minion kills count as yours, and lets you raise any monster corpse (including uniques and bosses) with /spectre. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `minionsrebuffed-2.0.0.zip` into `Mods/Binaries/minionsrebuffed/` of your LocalExile."
+    },
+    {
+      "repository": "marshmellion/EXile-Mods-Repository",
+      "repositoryId": 1464533222,
+      "ownerId": 14154274,
+      "layout": "collection",
+      "id": "namesmith",
+      "name": "Namesmith",
+      "author": "marshmellion",
+      "description": "Gives rare drops and rare monsters rich thematic generated names (customizable in names.json) and lets you custom-name any item on your cursor with /rename. Works on official LocalExile main (0.8.0-beta+).",
+      "version": "2.0.0",
+      "kind": "feature",
+      "type": "script",
+      "settings": true,
+      "depends": [
+        "Game"
+      ],
+      "leagues": "all",
+      "compatibleClientVersions": [
+        "0.8.0-beta"
+      ],
+      "releaseId": 481183943,
+      "assetId": 878146671,
+      "sha256": "782afc22244a375c456c6b2a7773d91e22d3e26ce6005193474b7bc32429a065",
+      "publishedUtc": "2026-12-14T06:14:34Z",
+      "zipBytes": 12668,
+      "downloadCount": 20,
+      "notes": "Namesmith 2.0.0: Gives rare drops and rare monsters rich thematic generated names (customizable in names.json) and lets you custom-name any item on your cursor with /rename. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `namesmith-2.0.0.zip` into `Mods/Binaries/namesmith/` of your LocalExile."
+    },
+    {
+      "repository": "marshmellion/EXile-Mods-Repository",
+      "repositoryId": 1464533222,
+      "ownerId": 14154274,
+      "layout": "collection",
+      "id": "statecontrol",
+      "name": "State Control",
+      "author": "marshmellion",
+      "description": "Chat commands under /scon for testing and practice: named character, account-set, and stash saves (/scon save_character, load_character, saveall_characters, loadall_characters, save_stash, load_stash, undo_stash, list, delete), set level (/scon level), unlock Pantheon (/scon pantheon), rename characters (/scon rename_character), manage stash tabs (/scon clear_stash, fill_stash, add_tab, remove_tab, organise_stash), and create level 100 characters of every ascendancy (/scon make_characters). Works on official LocalExile main (0.8.0-beta+).",
+      "version": "3.0.0",
+      "kind": "feature",
+      "type": "project",
+      "settings": true,
+      "depends": [
+        "Game"
+      ],
+      "leagues": "all",
+      "compatibleClientVersions": [
+        "0.8.0-beta"
+      ],
+      "releaseId": 481185544,
+      "assetId": 878153153,
+      "sha256": "1c00f15dc9f21c35dcfe26e3a2a2d2d77894e4c203397f734bb69ccbbc724fae",
+      "publishedUtc": "2026-12-14T06:16:46Z",
+      "zipBytes": 43641,
+      "downloadCount": 29,
+      "notes": "State Control 3.0.0: Chat commands under /scon for testing and practice: named character, account-set, and stash saves (/scon save_character, load_character, saveall_characters, loadall_characters, save_stash, load_stash, undo_stash, list, delete), set level (/scon level), unlock Pantheon (/scon pantheon), rename characters (/scon rename_character), manage stash tabs (/scon clear_stash, fill_stash, add_tab, remove_tab, organise_stash), and create level 100 characters of every ascendancy (/scon make_characters). Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `statecontrol-3.0.0.zip` into `Mods/Binaries/statecontrol/` of your LocalExile.\n\nBuilt against LocalExile `v0.8.0-beta-43-gca5dbf2f3` ([ca5dbf2f](https://github.com/LocalExile/LocalExile/commit/ca5dbf2f3a1f4c2aadf9c87e57073ba3f914ffe7)): it works with that version and later ones until what it uses changes."
+    }
+  ]
 }
