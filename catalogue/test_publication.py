@@ -202,6 +202,24 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(before + 1, self.world.downloads())
         self.assertEqual("2.0.0", self.live()["mods"][0]["version"])
 
+    def test_withdrawn_staged_update_keeps_live_release_beyond_scan_cap(self):
+        first = self.bootstrap()
+        releases = self.world.repos[101]["releases"]
+        releases[:0] = [dict(id=20000 + n, tag_name=f"other-v{n}.0.0", draft=False,
+                             prerelease=False, assets=[]) for n in range(1000)]
+        self.world.publish(101, manifest(version="2.0.0"))
+        self.world.broken["/repositories/102"] = reply({}, 503)
+        self.assertFalse(self.scan(DRY_RUN="false"))
+        self.store_state()
+        self.assertIsNotNone(discover.usable_state(self.cache, feed.snapshot(first)))
+        self.assertEqual("2.0.0", self.cache["repos"]["101"]["staged"]["orchard"][1]["version"])
+
+        self.world.broken.clear()
+        self.assertEqual("orchard-v2.0.0", releases.pop(0)["tag_name"])
+        self.assertFalse(self.scan(DRY_RUN="false"))
+        self.assertEqual("ok", json.loads((self.out / "report.json").read_bytes())["status"])
+        self.assertEqual(self.live()["mods"], json.loads((self.out / feed.FILE).read_bytes())["mods"])
+
     def test_new_collection_can_finish_over_several_scans_including_bootstrap(self):
         self.world = World()
         self.world.repo(300, 70, "big/Collection")
@@ -448,6 +466,7 @@ class PublicationTests(unittest.TestCase):
             feed.publish(**dict(request, digest=hashlib.sha256(oversize).hexdigest()))
         self.assertEqual(first, feed.head(self.main))
 
+    @mock.patch.dict(os.environ, RESTORE="", ALLOW_DROP="")
     def test_cli_entry_points_and_shallow_clone_publication(self):
         # Missing summary or required runner variables exit cleanly without tracebacks.
         with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit) as cm:

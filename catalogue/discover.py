@@ -374,8 +374,8 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
 def evaluate(gh, meta, policy, cache):
     """Validate every mod of one repository independently.
 
-    cache is {"keys": {mod: [key, fields]}, "rejects": {key: reason}, "checked": {mod: time}} from
-    the previous run. Returns (layout, {mod: (fields, key)}, notes, rejects, pending). notes are (mod, version,
+    cache holds package checks ("keys"), public rows ("live"), rejects and check times.
+    Returns (layout, {mod: (fields, key)}, notes, rejects, pending). notes are (mod, version,
     status, reason). pending lists mods GitHub could not answer for in this run.
     """
     base = "/repos/" + meta["full_name"]
@@ -436,14 +436,19 @@ def evaluate(gh, meta, policy, cache):
         try:
             mod_candidates = list(candidates[mod_id])
             known = cache["keys"].get(mod_id)
-            if truncated and known and known[1]["releaseId"] not in {r["id"] for _, _, r in mod_candidates}:
-                known_tag = f"{mod_id}-v{known[1]['version']}"
-                extra = release_by_tag(gh, base, known_tag)
-                if extra and not extra["draft"] and not extra["prerelease"] and extra["tag_name"] == known_tag:
-                    match = TAG.fullmatch(known_tag)
-                    if match and extra["id"] not in {r["id"] for _, _, r in mod_candidates}:
-                        order = tuple(int(part) for part in match[2].split("."))
-                        mod_candidates.append((order, match[2], extra))
+            if truncated and known:
+                # An incomplete run may have checked a replacement that was never published.
+                # Keep the live tag eligible even if the author has withdrawn that replacement.
+                seen = {r["id"] for _, _, r in mod_candidates}
+                rows = (known[1], cache["live"].get(mod_id))
+                missing = {row["version"] for row in rows if row and row["releaseId"] not in seen}
+                for version in sorted(missing):
+                    tag = f"{mod_id}-v{version}"
+                    extra = release_by_tag(gh, base, tag)
+                    if (extra and extra["id"] not in seen and extra["tag_name"] == tag
+                            and not extra["draft"] and not extra["prerelease"] and TAG.fullmatch(tag)):
+                        mod_candidates.append((tuple(map(int, version.split("."))), version, extra))
+                        seen.add(extra["id"])
             ordered = sorted(mod_candidates, key=lambda c: (c[0], c[1]), reverse=True)
             if not ordered:
                 notes.append((mod_id, None, "skipped", f"no published stable release tagged {mod_id}-v<version>"))
@@ -633,7 +638,7 @@ def scan(gh, policy, previous, state, now, offline=False, bootstrap=False):
             name, _, owner = identity(meta)
             gate(meta, policy)
             cache = {"keys": {mod: [memory.get("keys", {}).get(mod), mine[mod]] for mod in mine},
-                     "rejects": memory.get("rejects", {}), "checked": checked}
+                     "live": mine, "rejects": memory.get("rejects", {}), "checked": checked}
             # A prior, incomplete scan may already have checked a replacement package.
             # Use its own fields only if check_release finds the exact same release again.
             cache["keys"].update(memory.get("staged", {}))
@@ -896,7 +901,7 @@ def command_check(args):
         name = identity(meta)[0]
         print(f"{name} (repository ID {meta['id']}, publisher ID {meta['owner']['id']})")
         gate(meta, policy, require_topic=False)
-        layout, accepted, notes, _, pending = evaluate(gh, meta, policy, {"keys": {}, "rejects": {}})
+        layout, accepted, notes, _, pending = evaluate(gh, meta, policy, {"keys": {}, "live": {}, "rejects": {}})
     except NotFound:
         sys.exit("GitHub cannot find that public repository. Check the spelling and that it is public.")
     except Skip as error:
