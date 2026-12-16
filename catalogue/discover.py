@@ -33,7 +33,7 @@ MAX_ID = (1 << 63) - 1
 OPTIONAL = ("publishedUtc", "zipBytes", "downloadCount", "notes")
 MAX_NOTES = 4096
 NOTES_STRIP = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
-RULES_VERSION = 1      # bump whenever validation semantics change so cached verdicts revalidate
+RULES_VERSION = 3      # bump whenever validation semantics change so cached verdicts revalidate
 MAX_COLLECTION = 500   # a collection index listing more mods than this is refused
 MAX_RELEASE_PAGES = 20  # newest 1000 releases of one repository
 MAX_TRIES = 3          # newest releases examined per mod in one run
@@ -286,22 +286,27 @@ def optional_meta(release, asset):
 def check_release(gh, base, layout, mod_id, version, release, policy, known, old_rejects, rejects):
     """Return (row fields, cache key) for one release, or raise Reject with the reason."""
     tag, zip_name = release["tag_name"], f"{mod_id}-{version}.zip"
+    if release["id"] in policy["releaseId"]:
+        raise Excluded("excluded by maintainers: " + policy["releaseId"][release["id"]])
     assets = [a for a in release["assets"] if a.get("state") == "uploaded"]
     packages = [a for a in assets if a["name"] == zip_name]
-    if len(packages) != 1:
-        raise Reject(f"the release needs one uploaded asset named {zip_name}")
-    asset = packages[0]
-    for field, value in (("releaseId", release["id"]), ("assetId", asset["id"])):
-        if value in policy[field]:
-            raise Excluded("excluded by maintainers: " + policy[field][value])
-    if type(asset.get("size")) is not int or not 0 < asset["size"] <= mods.MAX_ZIP:
-        raise Reject(f"{zip_name} must be between 1 byte and 64 MiB")
-    companion = next((a for a in assets if a["name"] == zip_name + ".sha256"), None)
+    asset = packages[0] if len(packages) == 1 else None
+    if asset and asset["id"] in policy["assetId"]:
+        raise Excluded("excluded by maintainers: " + policy["assetId"][asset["id"]])
+    raw_digest = asset.get("digest") if asset and isinstance(asset.get("digest"), str) else ""
+    digest = raw_digest[7:].lower() if raw_digest.lower().startswith("sha256:") else ""
+    if digest in policy["sha256"]:
+        raise Excluded("excluded by maintainers: " + policy["sha256"][digest])
+    companion = next((a for a in assets if a["name"] == zip_name + ".sha256"), None) if asset else None
     commit = tag_commit(gh, base, tag)
-    key = [layout, tag, commit, release["id"], asset["id"], asset["size"], asset.get("updated_at"),
-           asset.get("digest"), companion and [companion["id"], companion.get("updated_at")]]
+    key = [layout, tag, commit, release["id"],
+           asset["id"] if asset else None,
+           asset["size"] if asset else None,
+           asset.get("updated_at") if asset else None,
+           asset.get("digest") if asset else None,
+           companion and [companion["id"], companion.get("updated_at")]]
     # Nothing changed since this exact release was last validated, and the row really is this release.
-    if known and known[0] == key and (known[1]["version"], known[1]["releaseId"], known[1]["assetId"]) == (
+    if asset and known and known[0] == key and (known[1]["version"], known[1]["releaseId"], known[1]["assetId"]) == (
             version, release["id"], asset["id"]):
         if known[1]["sha256"] in policy["sha256"]:
             raise Excluded("excluded by maintainers: " + policy["sha256"][known[1]["sha256"]])
@@ -310,38 +315,81 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
         cached.update(optional_meta(release, asset))
         return cached, key
     marker = json.dumps(key)
-    if marker in old_rejects:
-        rejects[marker] = old_rejects[marker]
-        raise Reject(old_rejects[marker])
+    # Preserve the rejection type without interpreting author-facing messages.
+    client_marker = "client:" + marker
+
+    def reuse_reject():
+        if client_marker in old_rejects:
+            rejects[client_marker] = old_rejects[client_marker]
+            raise mods.ClientRelease(old_rejects[client_marker])
+        if marker in old_rejects:
+            rejects[marker] = old_rejects[marker]
+            raise Reject(old_rejects[marker])
+
+    # Companion-only digests are not in key, so check policy["sha256"] before reusing a cached reject.
+    check_companion_sha = bool(asset and not digest and companion and policy["sha256"])
+    if not check_companion_sha:
+        reuse_reject()
     try:
-        digest = asset.get("digest") if isinstance(asset.get("digest"), str) else ""
-        digest = digest[7:].lower() if digest.lower().startswith("sha256:") else ""
-        if companion:
-            raw = download(gh, base, companion, 4096, zip_name + ".sha256")
-            text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace")
-            stated = re.search(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])", text)
-            if not stated:
-                raise Reject(f"{zip_name}.sha256 must contain the 64-character SHA-256 of the ZIP as plain text")
-            if digest and stated[0].lower() != digest:
-                raise Reject(f"{zip_name}.sha256 disagrees with the digest GitHub recorded for the ZIP")
-            digest = stated[0].lower()
-        if not DIGEST.fullmatch(digest):
-            raise Reject(f"no SHA-256 for {zip_name}: re-upload the ZIP so GitHub records a digest, "
-                         f"or attach {zip_name}.sha256")
-        if digest in policy["sha256"]:
-            raise Excluded("excluded by maintainers: " + policy["sha256"][digest])
+        asset_error = None
+        if asset is None:
+            asset_error = Reject(f"the release needs one uploaded asset named {zip_name}")
+        elif type(asset.get("size")) is not int or not 0 < asset["size"] <= mods.MAX_ZIP:
+            asset_error = Reject(f"{zip_name} must be between 1 byte and 64 MiB")
+        else:
+            if companion:
+                try:
+                    raw = download(gh, base, companion, 4096, zip_name + ".sha256")
+                except Reject as error:
+                    # An oversized sidecar must not hide a tagged client declaration.
+                    asset_error = error
+                else:
+                    text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace")
+                    stated = re.search(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])", text)
+                    if not stated:
+                        asset_error = Reject(f"{zip_name}.sha256 must contain the 64-character SHA-256 of the ZIP as plain text")
+                    elif digest and stated[0].lower() != digest:
+                        asset_error = Reject(f"{zip_name}.sha256 disagrees with the digest GitHub recorded for the ZIP")
+                    else:
+                        digest = stated[0].lower()
+            if asset_error is None and not DIGEST.fullmatch(digest):
+                asset_error = Reject(f"no SHA-256 for {zip_name}: re-upload the ZIP so GitHub records a digest, "
+                                     f"or attach {zip_name}.sha256")
+            if asset_error is None and digest in policy["sha256"]:
+                raise Excluded("excluded by maintainers: " + policy["sha256"][digest])
+        if check_companion_sha:
+            reuse_reject()
         ref = "?ref=" + quote("refs/tags/" + tag, safe="")
         folder = "" if layout == "single" else f"mods/{mod_id}/"
-        text = fetch_text(gh, f"{base}/contents/{folder}mod.json{ref}", "mod.json")
-        if text is None:
-            raise Reject(f"{folder}mod.json is missing at tag {tag}")
-        manifest = mods.read_manifest(text)
-        meta = mods.listing_meta(manifest, mod_id, version)
+        manifest = meta = manifest_error = None
+        try:
+            text = fetch_text(gh, f"{base}/contents/{folder}mod.json{ref}", "mod.json")
+            if text is None:
+                raise Reject(f"{folder}mod.json is missing at tag {tag}")
+            manifest = mods.read_manifest(text)
+            meta = mods.listing_meta(manifest, mod_id, version)
+        except mods.ClientRelease:
+            raise
+        except Reject as error:
+            manifest_error = error
         if layout == "collection":
-            index = fetch_text(gh, f"{base}/contents/mods.json{ref}", "mods.json", mods.MAX_INDEX)
-            if index is None:
-                raise Reject(f"mods.json is missing at tag {tag}")
-            mods.check_index(index, mod_id, version, meta, f"mods.json at tag {tag}")
+            try:
+                index = fetch_text(gh, f"{base}/contents/mods.json{ref}", "mods.json", mods.MAX_INDEX)
+                if index is None:
+                    raise Reject(f"mods.json is missing at tag {tag}")
+                if meta is not None:
+                    mods.check_index(index, mod_id, version, meta, f"mods.json at tag {tag}")
+                else:
+                    mods.index_row(index, mod_id, f"mods.json at tag {tag}")
+            except mods.ClientRelease:
+                raise
+            except Reject as error:
+                if manifest_error is None:
+                    manifest_error = error
+        if asset_error is not None:
+            raise asset_error
+        if manifest_error is not None:
+            raise manifest_error
         kind, settings = mods.tree_type(
             list_files(gh, f"{base}/contents/{folder}".rstrip("/") + ref),
             list_files(gh, f"{base}/contents/{folder}Server{ref}"))
@@ -366,7 +414,7 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
     if moved:
         raise Unavailable(f"the tag {tag} moved during the scan")
     if verdict:
-        rejects[marker] = str(verdict)[:500]
+        rejects[client_marker if isinstance(verdict, mods.ClientRelease) else marker] = str(verdict)[:500]
         raise verdict
     return fields, key
 
@@ -457,6 +505,9 @@ def evaluate(gh, meta, policy, cache):
                     accepted[mod_id] = check_release(gh, base, layout, mod_id, version, release, policy,
                                                      known, cache["rejects"], rejects)
                     notes.append((mod_id, version, "accepted", "qualifies"))
+                    break
+                except mods.ClientRelease as error:
+                    notes.append((mod_id, version, "skipped", f"{error}. No fallback to older releases."))
                     break
                 except Reject as error:
                     notes.append((mod_id, version, "excluded" if isinstance(error, Excluded) else "skipped",

@@ -260,6 +260,167 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual([key for key in listed(catalogue) if key[1] == "orchard"],
                          [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0")])
 
+    def test_client_transition_stops_fallback_across_scans(self):
+        for source in ("manifest", "index", "zip manifest", "client folder", "client dll"):
+            with self.subTest(source=source):
+                world = example_world()
+                previous, state, _ = world.scan()
+                data = manifest(version="2.0.0")
+                client = dict(data, nativeClient={"required": False})
+                package = {"mod.json": json.dumps(client if source == "zip manifest" else data).encode(),
+                           "Main.cs": b""}
+                if source in ("client folder", "client dll"):
+                    package["Client/ui.txt" if source == "client folder" else "orchard.Client.dll"] = b""
+                world.publish(102, client if source == "manifest" else data, "mods/orchard/",
+                              index_row={"nativeClient": {}} if source == "index" else None, package=package)
+                if source == "manifest":
+                    # Real collection indexes omit nativeClient; test tagged mod.json independently.
+                    rows = [{k: v for k, v in row.items() if k != "nativeClient"} for row in world.repos[102]["index"]]
+                    world.repos[102]["index"] = rows
+                    raw_index = json.dumps({"version": 1, "mods": rows}).encode()
+                    world.repos[102]["files"][""]["mods.json"] = raw_index
+                    world.repos[102]["files"]["refs/tags/orchard-v2.0.0"]["mods.json"] = raw_index
+                for prior, memory in ((None, None), (previous, state)):
+                    result, saved, report = world.scan(prior, memory)
+                    self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                    self.assertEqual(report["status"], "ok")
+                    self.assertIn("older releases", str(found(report, 102, "orchard")))
+                    for _ in range(2):
+                        downloads, before = world.downloads(), len(world.calls)
+                        result, saved, _ = world.scan(result, saved)
+                        self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                        self.assertEqual(world.downloads(), downloads)
+                        self.assertFalse([u for u in world.calls[before:] if "?ref=" in u])
+                if source == "manifest":
+                    # A later server-only collection release requalifies even with saved client-rejection state.
+                    world.publish(102, manifest(version="3.0.0"), "mods/orchard/")
+                    recovered, _, _ = world.scan(result, saved)
+                    self.assertEqual(listed(recovered),
+                                     [(101, "orchard", "1.0.0"), (102, "orchard", "3.0.0"), (102, "winter", "1.0.0")])
+
+    def test_client_boundary_respects_stable_version_order(self):
+        world = example_world()
+        world.publish(101, manifest(version="2.0.0", nativeClient={}), prerelease=True)
+        self.assertIn((101, "orchard", "1.0.0"), listed(world.scan()[0]))
+        world.repos[101]["releases"][0]["prerelease"] = False
+        world.publish(101, manifest(version="2.1.0"), package={"wrong.txt": b""})
+        stopped, saved, report = world.scan()
+        self.assertFalse(any(repo == 101 for repo, _, _ in listed(stopped)))
+        versions = {e["version"] for e in report["entries"] if e["repositoryId"] == 101 and e["mod"] == "orchard"}
+        self.assertEqual(versions, {"2.1.0", "2.0.0"})
+        # A valid server-only release above the client boundary still qualifies under broken 2.1.0.
+        world.publish(101, manifest(version="2.0.5"))
+        mid, saved, _ = world.scan(stopped, saved)
+        self.assertIn((101, "orchard", "2.0.5"), listed(mid))
+        world.publish(101, manifest(version="3.0.0"))
+        self.assertIn((101, "orchard", "3.0.0"), listed(world.scan(mid, saved)[0]))
+
+    def test_zip_client_detection_is_order_independent_and_folder_exact(self):
+        data = manifest(version="2.0.0")
+        raw = json.dumps(data).encode()
+        stop_cases = (
+            ("exe_then_client_dll", {"mod.json": raw, "Main.cs": b"", "tools/helper.exe": b"", "orchard.Client.dll": b""}),
+            ("client_dll_then_exe", {"mod.json": raw, "Main.cs": b"", "orchard.Client.dll": b"", "tools/helper.exe": b""}),
+            ("wrapped_client_dll", {"orchard/mod.json": raw, "orchard/orchard.Client.dll": b""}),
+            ("client_dir_entry", {"mod.json": raw, "Main.cs": b"", "Client/": b""}),
+            ("client_dir_file", {"mod.json": raw, "Main.cs": b"", "Client/ui.txt": b""}),
+        )
+        for label, package in stop_cases:
+            with self.subTest(label=label):
+                world = example_world()
+                world.publish(102, data, "mods/orchard/", package=package)
+                result, _, report = world.scan()
+                self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                self.assertIn("older releases", str(found(report, 102, "orchard")))
+        # A regular top-level file named Client is still rejected as packaging, without stopping fallback.
+        world = example_world()
+        world.publish(102, data, "mods/orchard/", package={"mod.json": raw, "Main.cs": b"", "Client": b"notes"})
+        result, _, report = world.scan()
+        self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+        self.assertNotIn("older releases", str(found(report, 102, "orchard")))
+
+    def test_client_declarations_survive_other_package_errors(self):
+        data = manifest(version="2.0.0")
+        client = dict(data, nativeClient={"required": True})
+        for fault in ("oversize checksum", "exe first", "exe last"):
+            for declares_client in (True, False):
+                with self.subTest(fault=fault, client=declares_client):
+                    world = example_world()
+                    previous, state, _ = world.scan()
+                    tagged = client if declares_client else data
+                    if fault == "oversize checksum":
+                        world.publish(102, tagged, "mods/orchard/", companion=b"x" * 4097)
+                        reason = "larger than allowed"
+                    else:
+                        package = {"mod.json": json.dumps(tagged).encode(), "Main.cs": b"", "helper.exe": b""}
+                        if fault == "exe first":
+                            package = dict(reversed(package.items()))
+                        world.publish(102, data, "mods/orchard/", package=package)
+                        reason = "native binaries"
+                    for _ in range(2):  # fresh verdict, then cached rejection
+                        previous, state, report = world.scan(previous, state)
+                        self.assertEqual(report["status"], "ok")
+                        self.assertEqual((102, "orchard", "1.0.0") in listed(previous), not declares_client)
+                        self.assertIn("nativeClient" if declares_client else reason,
+                                      str(found(report, 102, "orchard")))
+
+    def test_tagged_client_beats_asset_faults_and_sha256_exclusion_matches_cache(self):
+        mutations = (
+            ("missing_zip", lambda w: w.repos[102]["releases"][0]["assets"].clear()),
+            ("wrong_zip_name", lambda w: w.repos[102]["releases"][0]["assets"][0].update(name="orchard-2.0.0-lece.zip")),
+            ("oversize_zip", lambda w: w.repos[102]["releases"][0]["assets"][0].update(size=mods.MAX_ZIP + 1, fixed=True)),
+            ("missing_digest", lambda w: w.repos[102]["releases"][0]["assets"][0].update(digest=None)),
+        )
+        for label, mutate in mutations:
+            with self.subTest(label=label):
+                world = example_world()
+                world.publish(102, manifest(version="2.0.0", nativeClient={"required": False}), "mods/orchard/")
+                mutate(world)
+                result, saved, report = world.scan()
+                self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                self.assertIn("older releases", str(found(report, 102, "orchard")))
+                before = len(world.calls)
+                again, _, _ = world.scan(result, saved)
+                self.assertEqual(listed(again), listed(result))
+                self.assertFalse([u for u in world.calls[before:] if "?ref=" in u])
+        # Missing ZIP on a server-only release still falls back, and attaching the ZIP later qualifies it.
+        world = example_world()
+        world.publish(101, manifest(version="2.0.0"))
+        saved_asset = world.repos[101]["releases"][0]["assets"].pop()
+        first, state, report = world.scan()
+        self.assertEqual(listed(first), [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+        self.assertIn("one uploaded asset", str(found(report, 101, "orchard")))
+        world.repos[101]["releases"][0]["assets"].append(saved_asset)
+        second, _, _ = world.scan(first, state)
+        self.assertIn((101, "orchard", "2.0.0"), listed(second))
+        # A collection index row declaring nativeClient still stops fallback when mod.json at the tag is missing.
+        world = example_world()
+        world.publish(102, manifest(version="2.0.0"), "mods/orchard/", index_row={"nativeClient": {}})
+        world.repos[102]["files"]["refs/tags/orchard-v2.0.0"].pop("mods/orchard/mod.json")
+        result, _, report = world.scan()
+        self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+        self.assertIn("older releases", str(found(report, 102, "orchard")))
+        # SHA-256 exclusions give identical results on fresh and cached scans, with or without a GitHub digest.
+        for mode in ("github", "companion"):
+            with self.subTest(sha256_exclusion=mode):
+                world = example_world()
+                previous, state, _ = world.scan()
+                if mode == "github":
+                    raw_zip = world.publish(102, manifest(version="2.0.0", nativeClient={"required": False}), "mods/orchard/")
+                    sha = hashlib.sha256(raw_zip).hexdigest()
+                else:
+                    raw_zip = world.publish(102, manifest(version="2.0.0", nativeClient={"required": False}), "mods/orchard/",
+                                            digest=None, companion=b"")
+                    sha = hashlib.sha256(raw_zip).hexdigest()
+                    world.assets[world.repos[102]["releases"][0]["assets"][1]["id"]] = f"{sha}  orchard-2.0.0.zip\n".encode()
+                after_client, client_state, _ = world.scan(previous, state)
+                self.assertEqual(listed(after_client), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                rules = policy({"sha256": sha, "reason": "withdrawn"})
+                fresh, _, _ = world.scan(rules=rules)
+                cached, _, _ = world.scan(after_client, client_state, rules=rules)
+                self.assertEqual(listed(fresh), [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                self.assertEqual(listed(cached), listed(fresh))
+
     def test_unchanged_releases_are_not_downloaded_again(self):
         world = example_world()
         catalogue, state, _ = world.scan()
@@ -872,26 +1033,47 @@ class ReviewRegressionTests(unittest.TestCase):
             folder = Path(folder)
             (folder / "catalogue.json").write_text(discover.dump(first), "utf-8", newline="\n")
             for text in (discover.dump(state2),                      # newer state beside an older catalogue
-                         '{"version": true, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
-                         '{"version": 1.0, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": true, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": 1.0, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          '{"version": 1, "rulesVersion": true, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
-                         '{"version": 1, "rulesVersion": 1.0, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": 1, "rulesVersion": FLOAT_RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          '{"version": 1, "rulesVersion": 99, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": "bad"}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": "<b>", "repos": {}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"triedUtc": 5}}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"keys": "x"}}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"keys": {"orchard": [1]}}}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"checked": {"orchard": null}}}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"misses": 999}}}',
-                         '{"version": 2, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": "bad"}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": "<b>", "repos": {}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"triedUtc": 5}}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"keys": "x"}}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"keys": {"orchard": [1]}}}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"checked": {"orchard": null}}}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"misses": 999}}}',
+                         '{"version": 2, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          "[1]", "not json"):
                 text = text.replace("HASH", state1["catalogueSha256"])
+                text = text.replace("FLOAT_RULES", str(float(discover.RULES_VERSION)))
+                text = text.replace("RULES", str(discover.RULES_VERSION))
                 (folder / "state.json").write_text(text, "utf-8")
                 with self.subTest(text=text[:60]):
                     catalogue, state = discover.load_previous(folder)
                     self.assertIsNone(state)
                     self.assertEqual(listed(world.scan(catalogue, state, now=NOW + timedelta(hours=2))[0])[0], (101, "orchard", "1.1.0"))
+            # A v1 state holding a plain rejection for a LECE release is discarded and revalidated under v2.
+            v1_world = example_world()
+            v1_cat, v1_state, _ = v1_world.scan()
+            v1_world.publish(102, manifest(version="2.0.0", nativeClient={"required": False}), "mods/orchard/")
+            rel = v1_world.repos[102]["releases"][0]
+            asset = rel["assets"][0]
+            legacy_key = json.dumps(["collection", "orchard-v2.0.0", v1_world.repos[102]["tags"]["orchard-v2.0.0"],
+                                     rel["id"], asset["id"], asset["size"], asset["updated_at"], asset["digest"], None])
+            v1_state = json.loads(json.dumps(v1_state))
+            v1_state["rulesVersion"] = 1
+            v1_state["repos"]["102"]["rejects"][legacy_key] = "mod.json declares nativeClient"
+            (folder / "catalogue.json").write_text(discover.dump(v1_cat), "utf-8", newline="\n")
+            (folder / "state.json").write_text(discover.dump(v1_state), "utf-8", newline="\n")
+            loaded_cat, loaded_state = discover.load_previous(folder)
+            self.assertIsNone(loaded_state)
+            rechecked, _, _ = v1_world.scan(loaded_cat, loaded_state, now=NOW + timedelta(hours=3))
+            self.assertEqual(listed(rechecked), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+            (folder / "catalogue.json").write_text(discover.dump(first), "utf-8", newline="\n")
             (folder / "state.json").write_text(discover.dump(state1), "utf-8")
             self.assertEqual(discover.load_previous(folder)[1], state1)
 

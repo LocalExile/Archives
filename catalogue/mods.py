@@ -48,6 +48,10 @@ class Reject(Exception):
     """This release or repository does not qualify. The message is written for the author."""
 
 
+class ClientRelease(Reject):
+    """An older server-only build cannot stand in for this client release."""
+
+
 def check_keys(data, name):
     """Waypoint matches property names without regard to case, so spellings must be unambiguous."""
     seen = set()
@@ -88,7 +92,7 @@ def assembly_of(manifest, mod_id, name="mod.json"):
 def listing_meta(manifest, mod_id, version, name="mod.json"):
     """Catalogue metadata from a manifest that must describe exactly this ID and version."""
     if any(key.lower() == "nativeclient" for key in manifest):
-        raise Reject(f"{name} declares nativeClient; client-side mods are not listed by community discovery")
+        raise ClientRelease(f"{name} declares nativeClient; client-side mods are not listed by community discovery")
     check_keys(manifest, name)
     if manifest.get("id") != mod_id:
         raise Reject(f"{name} id must be {mod_id!r}")
@@ -122,19 +126,25 @@ def read_index(text, name="mods.json"):
     return rows
 
 
-def check_index(text, mod_id, version, meta, name="mods.json"):
-    """A collection index must list the mod once and agree with its mod.json."""
+def index_row(text, mod_id, name="mods.json"):
+    """Find a mod's single row in a collection index and reject declared client entries."""
     rows = read_index(text, name)
     mine = [row for row in rows if isinstance(row, dict)
             and any(k.lower() == "id" and isinstance(v, str) and v.lower() == mod_id for k, v in row.items())]
     if len(mine) != 1:
         raise Reject(f"{name} must list {mod_id} exactly once")
     if any(key.lower() == "nativeclient" for key in mine[0]):
-        raise Reject(f"{name} declares nativeClient; client-side mods are not listed")
-    check_keys(mine[0], name)
+        raise ClientRelease(f"{name} declares nativeClient; client-side mods are not listed")
+    return mine[0]
+
+
+def check_index(text, mod_id, version, meta, name="mods.json"):
+    """A collection index must list the mod once and agree with its mod.json."""
+    row = index_row(text, mod_id, name)
+    check_keys(row, name)
     for field, expected in (("id", mod_id), ("path", "mods/" + mod_id), ("version", version),
                             ("compatibleClientVersions", meta["compatibleClientVersions"])):
-        if mine[0].get(field) != expected:
+        if row.get(field) != expected:
             raise Reject(f"{name} disagrees with mod.json on {field} (expected {json.dumps(expected)[:80]})")
 
 
@@ -377,11 +387,20 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
             raise Reject(f"duplicate path in ZIP: {name[:80]!r}")
         seen.add("/".join(parts).lower())
         folders.update("/".join(parts[:depth]).lower() for depth in range(1, len(parts)))
-        if parts[0].lower() == "client":
-            raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
         total += info.file_size
         if not name.endswith("/"):
             files[name] = info
+    # Check client payload markers across all entries so archive order or ordinary packaging faults cannot mask them.
+    for info in infos:
+        name = info.filename
+        parts = name.rstrip("/").split("/")
+        if parts[0].lower() == "client" and (name.endswith("/") or len(parts) > 1):
+            raise ClientRelease(f"client-side payload is not accepted: {name[:80]!r}")
+        if not name.endswith("/") and name.lower().endswith(".client.dll"):
+            raise ClientRelease(f"client-side payload is not accepted: {name[:80]!r}")
+    for name in files:
+        if name.lower() == "client":
+            raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
     clash = next((name for name in files if name.lower() in folders), None)
     if clash:
         raise Reject(f"a file and a folder share one name in the ZIP: {clash[:80]!r}")
@@ -409,10 +428,6 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
     for info in infos:
         name = info.filename
         low = name.lower()
-        if low.endswith(".client.dll"):
-            raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
-        if low.endswith(NATIVE):
-            raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
         need = name == "mod.json" or (not name.endswith("/") and low.endswith(".dll"))
         content = _verify_entry(data, info, bounds[id(info)], remaining, capture=need)
         remaining -= info.file_size
@@ -426,6 +441,10 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
     except UnicodeDecodeError as error:
         raise Reject("mod.json in the ZIP is not UTF-8 text") from error
     packed = listing_meta(manifest, mod_id, version, "mod.json in the ZIP")
+    # A packaged client declaration takes precedence over ordinary binary rejection.
+    for name in files:
+        if name.lower().endswith(NATIVE):
+            raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
     different = [field for field in META if packed[field] != meta[field]]
     if assembly_of(manifest, mod_id, "mod.json in the ZIP") != assembly:
         different.append("assembly")

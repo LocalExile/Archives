@@ -130,8 +130,10 @@ Listings, release descriptions and previous versions of the feed are public.
 
 - **Update**: publish a new release with a higher version, the same way. The catalogue lists
   the highest valid stable version. Only the three newest releases of a mod are examined: if
-  the newest has a problem, the next valid one of those stays listed. Do not replace the ZIP
-  or move the tag of an existing release; publish a new version.
+  a package is broken, the next valid one can stay listed. If discovery finds a
+  `nativeClient` declaration, a `Client/` folder or a `*.Client.dll`, it stops looking
+  at older versions of that mod. Publish a higher server-only version to qualify again.
+  Keep existing ZIPs and tags intact.
 - **Opt out** by removing the topic or archiving the repository. For deleted or private
   repositories discovery normally needs two missing responses. Changes appear after the
   next successful publication and cache refresh. Outages or review of unusually large

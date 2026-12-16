@@ -52,7 +52,8 @@ stay outside this community format. Official and manually selected repositories 
   listed release ZIP asset, non-negative 64-bit integer) and `notes` (release notes text, at
   most 4,096 characters).
 - Include the highest eligible stable three-part version per (repository ID, mod ID)
-  (discovery checks up to the three newest stable releases per mod).
+  among the three newest stable releases. Stop at the first detected client release
+  so an older server-only build cannot represent a mod that has moved to LECE.
   Different publishers can use the same ID. A single repository has one root mod or
   multiple collection entries with distinct IDs. One repository ID maps to one owner,
   layout and case-insensitive name, and vice versa for repository names.
