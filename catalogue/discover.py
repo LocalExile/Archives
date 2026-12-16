@@ -488,12 +488,33 @@ def row_of(name, repo, owner, layout, fields):
     return row
 
 
+def guard_loss(policy, previous, rows, report, *, allow_drop=False, protect_last=False):
+    """Compare identities, including the exact release that was excluded, against the chosen baseline."""
+    if previous is None or allow_drop:
+        return
+    current = {(row["repositoryId"], row["id"]) for row in rows}
+    old = previous["mods"]
+    # An exclusion of an older candidate does not explain the loss of the listed release.
+    lost = sum((row["repositoryId"], row["id"]) not in current and not excluded(policy, row)
+               for row in old)
+    if lost > max(5, len(old) // 4) or (lost and not rows and (protect_last or len(old) > 1)):
+        raise RunFailed(f"{lost} of {len(old)} listings would disappear in one run; "
+                        "check the report, then rerun with --allow-drop if this is expected", report=report)
+
+
 def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_drop=False):
     """One discovery pass. Returns (catalogue, state, report) or raises RunFailed.
 
     previous is the last good catalogue (or None) and state its companion (or None).
     Nothing is written here, so an interrupted or failed run leaves the last snapshot alone.
     """
+    catalogue, state, report = scan(gh, policy, previous, state, now, offline, bootstrap)
+    guard_loss(policy, previous, catalogue["mods"], report, allow_drop=allow_drop)
+    return catalogue, state, report
+
+
+def scan(gh, policy, previous, state, now, offline=False, bootstrap=False):
+    """Build a proposal. Callers apply guard_loss against the snapshot they would replace."""
     stamp = now.strftime(STAMP)
     if previous is None and not bootstrap:
         raise RunFailed("no previous snapshot was supplied; pass --bootstrap to start a new catalogue")
@@ -585,6 +606,9 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
             gate(meta, policy)
             cache = {"keys": {mod: [memory.get("keys", {}).get(mod), mine[mod]] for mod in mine},
                      "rejects": memory.get("rejects", {}), "checked": checked}
+            # A prior, incomplete scan may already have checked a replacement package.
+            # Use its own fields only if check_release finds the exact same release again.
+            cache["keys"].update(memory.get("staged", {}))
             layout, accepted, notes, rejects, pending = evaluate(gh, meta, policy, cache)
         except NotFound:
             misses = memory.get("misses", 0) + 1
@@ -592,6 +616,8 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
                 keep("GitHub reported the repository missing once; it is removed if that happens again", misses=misses)
             else:
                 note(repo, name, None, None, "removed", "the repository no longer exists or is no longer public")
+                if mine:  # Another outage may prevent publishing this removal until a later run.
+                    new_state[str(repo)] = {"triedUtc": stamp, "misses": GONE_RUNS, "checked": checked}
             continue
         except (Unavailable, TooLarge, KeyError, TypeError, AttributeError, ValueError) as error:
             # Malformed GitHub data is treated like an outage: keep what was already validated.
@@ -623,6 +649,9 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
                                 "misses": 0, "keys": keys,
                                 "checked": {**waiting, **{mod: stamp for mod in done}},
                                 "rejects": dict(list(merged.items())[-3 * MAX_COLLECTION:])}
+        staged = {m: memory["staged"][m] for m in pending if m in memory.get("staged", {})}
+        if staged:
+            new_state[str(repo)]["staged"] = staged
 
     if not offline:
         gh.max_requests = budget
@@ -657,7 +686,29 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
     except ValueError as error:
         raise RunFailed(f"the generated snapshot failed catalogue v1 validation: {error}") from error
 
-    new_rows = {order(row): row for row in rows}
+    # "ok" means every repository gave a complete, fresh answer in this run.
+    status = "offline" if offline else "degraded" if search_detail or unconfirmed else "ok"
+    full = stamp if status == "ok" else (state or {}).get("lastFullSuccessUtc")
+    counts = {name: sum(e["status"] == name for e in entries)
+              for name in ("accepted", "retained", "skipped", "excluded", "removed", "deferred")}
+    spent = gh and gh.exhausted
+    report = {
+        "version": 1, "generatedUtc": stamp, "status": status, "listed": len(rows),
+        "search": {"complete": not search_detail, "found": len(found), "detail": search_detail},
+        "requests": gh.requests if gh else 0, "stopped": spent or None,
+        "previousGeneratedUtc": (previous or {}).get("generatedUtc"), "lastFullSuccessUtc": full,
+        "counts": counts,
+        "changes": changes_since(previous, rows),
+        "entries": sorted(entries, key=lambda e: (e["repositoryId"], e["mod"] or "", e["version"] or "")),
+    }
+    return catalogue, {"version": 1, "rulesVersion": RULES_VERSION,
+                       "catalogueSha256": hashlib.sha256(text.encode()).hexdigest(),
+                       "lastFullSuccessUtc": full, "repos": new_state}, report
+
+
+def changes_since(previous, rows):
+    old_rows = {(r["repositoryId"], r["id"]): r for r in (previous or {"mods": []})["mods"]}
+    new_rows = {(r["repositoryId"], r["id"]): r for r in rows}
     changes = []
     for key in sorted(set(old_rows) | set(new_rows)):
         old, new = old_rows.get(key), new_rows.get(key)
@@ -672,30 +723,8 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
             changes.append((key, "updated", f"{old['version']} -> {new['version']}"))
         elif (old["assetId"], old["sha256"]) != (new["assetId"], new["sha256"]):
             changes.append((key, "asset-replaced", f"version {new['version']} now has a different package"))
-    # "ok" means every repository gave a complete, fresh answer in this run.
-    status = "offline" if offline else "degraded" if search_detail or unconfirmed else "ok"
-    full = stamp if status == "ok" else (state or {}).get("lastFullSuccessUtc")
-    counts = {name: sum(e["status"] == name for e in entries)
-              for name in ("accepted", "retained", "skipped", "excluded", "removed", "deferred")}
-    spent = gh and gh.exhausted
-    report = {
-        "version": 1, "generatedUtc": stamp, "status": status, "listed": len(rows),
-        "search": {"complete": not search_detail, "found": len(found), "detail": search_detail},
-        "requests": gh.requests if gh else 0, "stopped": spent or None,
-        "previousGeneratedUtc": (previous or {}).get("generatedUtc"), "lastFullSuccessUtc": full,
-        "counts": counts,
-        "changes": [{"repositoryId": key[0], "mod": key[1], "change": change, "detail": detail}
-                    for key, change, detail in changes],
-        "entries": sorted(entries, key=lambda e: (e["repositoryId"], e["mod"] or "", e["version"] or "")),
-    }
-    # Only an exclusion of the previous listing explains its loss, not one of an older candidate.
-    lost = [key for key, old in old_rows.items() if key not in new_rows and not excluded(policy, old)]
-    if not allow_drop and (len(lost) > max(5, len(old_rows) // 4) or (len(old_rows) > 1 and not rows and lost)):
-        raise RunFailed(f"{len(lost)} of {len(old_rows)} listings would disappear in one run; "
-                        "check the report, then rerun with --allow-drop if this is expected", report=report)
-    return catalogue, {"version": 1, "rulesVersion": RULES_VERSION,
-                       "catalogueSha256": hashlib.sha256(text.encode()).hexdigest(),
-                       "lastFullSuccessUtc": full, "repos": new_state}, report
+    return [{"repositoryId": key[0], "mod": key[1], "change": change, "detail": detail}
+            for key, change, detail in changes]
 
 
 # ---- output ------------------------------------------------------------------------------
@@ -756,7 +785,13 @@ def usable_state(state, text):
         for stamp in [state["lastFullSuccessUtc"]] + [m.get("triedUtc") for m in state["repos"].values()]:
             if stamp is not None:
                 datetime.strptime(stamp, STAMP)
-        for memory in state["repos"].values():
+        for repo, memory in state["repos"].items():
+            for mod, (key, row) in memory.get("staged", {}).items():
+                mods.check_row(row)
+                if (str(row["repositoryId"]) != repo or row["id"] != mod or not isinstance(key, list)
+                        or len(key) != 9 or key[:2] != [row["layout"], f"{mod}-v{row['version']}"]
+                        or key[3:5] != [row["releaseId"], row["assetId"]] or mod in memory.get("keys", {})):
+                    return None
             for stamp in memory.get("checked", {}).values():
                 datetime.strptime(stamp, STAMP)
             if (type(memory.get("misses", 0)) is not int or not 0 <= memory.get("misses", 0) <= GONE_RUNS
@@ -764,7 +799,7 @@ def usable_state(state, text):
                     or not all(isinstance(v, str) for v in memory.get("rejects", {}).values())):
                 return None
         return state
-    except (KeyError, TypeError, AttributeError, ValueError):
+    except (KeyError, TypeError, AttributeError, ValueError, Reject):
         return None
 
 
