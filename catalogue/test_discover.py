@@ -18,7 +18,7 @@ import discover
 import github
 import mods
 from github import GitHub
-from validate import read_catalogue
+from validate import listings, read_catalogue
 
 EXAMPLES = Path(__file__).parent / "examples"
 NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=timezone.utc)
@@ -279,7 +279,13 @@ class DiscoveryTests(unittest.TestCase):
         for kind in ("script", "project", "assets"):
             with self.subTest(kind=kind):
                 world = example_world()
-                client = dict(nc, assembly="orchard.Client.dll") if kind != "assets" else dict(nc, overlays=["ui.txt"])
+                if kind == "assets":
+                    client = dict(nc, payloadDir="assets", overlays=["Mods/orchard/ui.txt"],
+                                  replaces=["Data/BaseItemTypes.datc64"], datPatches=["patches/items.datpatch.json"],
+                                  textPatches=["patches/ui.textpatch.json"], bundleFile="orchard.bundle.bin",
+                                  actionAliases=[{"id": "custom_slash"}])
+                else:
+                    client = dict(nc, assembly="orchard.Client.dll")
                 data = manifest(version="2.0.0", nativeClient=client)
                 package = {"mod.json": json.dumps(data).encode()}
                 if kind == "project":
@@ -287,7 +293,13 @@ class DiscoveryTests(unittest.TestCase):
                 else:
                     package["Main.cs"] = b""
                 if kind == "assets":
-                    package["client/ui.txt"] = b"example"
+                    package.update({
+                        "assets/Mods/orchard/ui.txt": b"example",
+                        "assets/Data/BaseItemTypes.datc64": b"dat",
+                        "assets/patches/items.datpatch.json": b"{}",
+                        "assets/patches/ui.textpatch.json": b"{}",
+                        "orchard.bundle.bin": b"bundle",
+                    })
                 else:
                     package["orchard.Client.dll"] = managed_dll()
                 world.publish(102, data, "mods/orchard/", kind="project" if kind == "project" else "script", package=package)
@@ -296,6 +308,9 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual(len(first["mods"]), 2)
                 self.assertEqual(first["leceV1"][0]["version"], "2.0.0")
                 self.assertNotIn("overlays", first["leceV1"][0]["nativeClient"])
+                if kind == "assets":
+                    self.assertEqual(first["leceV1"][0]["nativeClient"]["replacesCount"], 1)
+                    self.assertEqual(first["leceV1"][0]["nativeClient"]["datPatchesCount"], 1)
                 before = world.downloads()
                 self.assertEqual(world.scan(first, state)[0], first)
                 self.assertEqual(before, world.downloads())
@@ -314,17 +329,173 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_lece_rejects_undeclared_assemblies_raw_access_and_changed_payload(self):
         nc = dict(required=True, sdkVersionRange=">=1.6.0", supportedBuilds=["3.29.3d"], assembly="orchard.Client.dll")
-        for change, extra in [({"rawAccess": True}, {}), ({"required": False}, {}),
-                              ({"overlays": ["new.ui"]}, {}), ({}, {"extra.Client.dll": managed_dll()}),
-                              ({}, {"orchard.Client.dll": b"not managed"}), ({}, {"tools/run.exe": b""})]:
-            world = example_world()
-            data = manifest(version="2.0.0", nativeClient=nc)
-            packed = dict(data, nativeClient={**nc, **change})
-            world.publish(101, packed if "rawAccess" in change else data, package={
-                "mod.json": json.dumps(packed).encode(), "Main.cs": b"", "orchard.Client.dll": managed_dll(), **extra})
-            result, _, report = world.scan()
-            self.assertNotIn("leceV1", result)
-            self.assertIn("older releases", str(found(report, 101, "orchard")))
+        # Baseline project LECE package succeeds before mutating individual failure modes.
+        base_world = example_world()
+        base_data = manifest(version="2.0.0", nativeClient=nc)
+        base_pkg = {"mod.json": json.dumps(base_data).encode(), "orchard.dll": managed_dll(),
+                    "orchard.Client.dll": managed_dll()}
+        base_world.publish(101, base_data, kind="project", package=base_pkg)
+        ok, _, _ = base_world.scan()
+        self.assertEqual(ok["leceV1"][0]["version"], "2.0.0")
+        for label, change, extra, expected in [
+            ("raw_access", {"rawAccess": True}, {}, "RawAccess"),
+            ("changed_required", {"required": False}, {}, "differs"),
+            ("changed_overlays", {"overlays": ["Mods/orchard/new.ui"]}, {}, "differs"),
+            ("extra_client_dll_on_project", {}, {"extra.Client.dll": managed_dll()}, "client-side payload"),
+            ("unmanaged_client_dll", {}, {"orchard.Client.dll": b"not managed"}, "native binaries"),
+            ("native_exe", {}, {"tools/run.exe": b""}, "native binaries"),
+        ]:
+            with self.subTest(label=label):
+                world = example_world()
+                data = manifest(version="2.0.0", nativeClient=nc)
+                packed = dict(data, nativeClient={**nc, **change})
+                world.publish(101, packed if "rawAccess" in change else data, kind="project", package={
+                    "mod.json": json.dumps(packed).encode(), "orchard.dll": managed_dll(),
+                    "orchard.Client.dll": managed_dll(), **extra})
+                result, _, report = world.scan()
+                self.assertNotIn("leceV1", result)
+                reason = str(found(report, 101, "orchard"))
+                self.assertIn("older releases", reason)
+                self.assertIn(expected, reason)
+
+    def test_lece_hardening_index_collisions_fallback_and_rules_upgrade(self):
+        nc = dict(required=True, sdkVersionRange=">=1.6.0 <2.0.0", supportedBuilds=["3.29.3d"],
+                  assembly="orchard.Client.dll", replaces=[], datPatches=[])
+        data = manifest(version="2.0.0", nativeClient=nc)
+        pkg = {"mod.json": json.dumps(data).encode(), "Main.cs": b"// server", "orchard.Client.dll": managed_dll()}
+
+        # 1. Collection mods.json: omitted nativeClient and canonical WaypointCatalogClientSummary both qualify;
+        # mis-cased, unknown-only, or contradictory summaries reject without fallback.
+        for label, idx_override, expect_ok in [
+            ("omitted", None, True),
+            ("waypoint_summary", {"nativeClient": {"required": True, "sdkVersionRange": ">=1.6.0 <2.0.0",
+                                                   "rawAccess": False, "replacesCount": 0,
+                                                   "hasClientAssembly": True, "datPatchesCount": 0}}, True),
+            ("capitalized_raw_access", {"nativeClient": {"RawAccess": True, "Required": False}}, False),
+            ("case_duplicate_key", {"nativeClient": {"required": True, "Required": True}}, False),
+            ("unknown_only", {"nativeClient": {"customOnly": 1}}, False),
+            ("mismatched_replaces_list", {"nativeClient": {"required": True, "replaces": ["Data/A.datc64"]}}, False),
+            ("wrong_has_client_assembly", {"nativeClient": {"hasClientAssembly": False}}, False),
+        ]:
+            with self.subTest(index_case=label):
+                world = example_world()
+                world.publish(102, data, "mods/orchard/", index_row=idx_override, package=pkg)
+                if idx_override is None:
+                    rows = [{k: v for k, v in r.items() if k != "nativeClient"} for r in world.repos[102]["index"]]
+                    raw_idx = json.dumps({"version": 1, "mods": rows}).encode()
+                    world.repos[102]["index"] = rows
+                    world.repos[102]["files"][""]["mods.json"] = raw_idx
+                    world.repos[102]["files"]["refs/tags/orchard-v2.0.0"]["mods.json"] = raw_idx
+                result, _, report = world.scan()
+                if expect_ok:
+                    self.assertEqual(result["leceV1"][0]["version"], "2.0.0")
+                else:
+                    self.assertNotIn("leceV1", result)
+                    self.assertNotIn((102, "orchard", "1.0.0"), listed(result))
+                    self.assertIn("nativeClient disagrees", str(found(report, 102, "orchard")))
+
+        # 2. Client declarations cannot consume the server half or bypass manifest validation.
+        bad_manifests = [
+            ("bundle_main_cs", {**nc, "bundleFile": "Main.cs"}, pkg, "script"),
+            ("payload_dir_main_cs", {**nc, "payloadDir": "Main.cs"}, pkg, "script"),
+            ("bundle_server_dll", {**nc, "bundleFile": "orchard.dll"},
+             {"mod.json": b"", "orchard.dll": managed_dll(), "orchard.Client.dll": managed_dll()}, "project"),
+            ("payload_dir_server_dll", {**nc, "payloadDir": "orchard.dll"},
+             {"mod.json": b"", "orchard.dll": managed_dll(), "orchard.Client.dll": managed_dll()}, "project"),
+            ("same_server_client_dll", nc,
+             {"mod.json": b"", "orchard.Client.dll": managed_dll()}, "project"),
+            ("invalid_sdk_range", {**nc, "sdkVersionRange": "banana"}, pkg, "script"),
+            ("bad_datpatch_ext", {**nc, "datPatches": ["a.txt"]}, {**pkg, "client/a.txt": b"{}"}, "script"),
+            ("bad_textpatch_ext", {**nc, "textPatches": ["a.txt"]}, {**pkg, "client/a.txt": b"{}"}, "script"),
+            ("reserved_client_dll", {**nc, "assembly": "con.Client.dll"}, pkg, "script"),
+            ("empty_assets_no_assembly", {"required": True, "sdkVersionRange": ">=1.6.0", "supportedBuilds": ["3.29.3d"]},
+             {"mod.json": b"", "Main.cs": b""}, "script"),
+            ("case_dup_nc_keys", {**nc, "spritePatches": [], "SpritePatches": []}, pkg, "script"),
+            ("non_string_overlays", {**nc, "overlays": [123]}, pkg, "script"),
+            ("capitalized_raw_access", {**nc, "RawAccess": True}, pkg, "script"),
+        ]
+        for label, bad_nc, base_p, kind in bad_manifests:
+            with self.subTest(bad_manifest=label):
+                world = example_world()
+                d = manifest(version="2.0.0", nativeClient=bad_nc)
+                if label == "same_server_client_dll":
+                    d["assembly"] = "orchard.Client.dll"
+                p = dict(base_p, **{"mod.json": json.dumps(d).encode()})
+                world.publish(101, d, kind=kind, package=p)
+                result, _, report = world.scan()
+                self.assertNotIn("leceV1", result)
+                self.assertNotIn((101, "orchard", "1.0.0"), listed(result))
+                self.assertIn("older releases", str(found(report, 101, "orchard")))
+
+        # 3. Collection LECE mod with an ordinary mod.json error reports the mod.json error and stops fallback.
+        world = example_world()
+        world.publish(102, data, "mods/orchard/", package=pkg)
+        world.repos[102]["files"]["refs/tags/orchard-v2.0.0"]["mods/orchard/mod.json"] = json.dumps(
+            dict(data, version="2.0.1")).encode()
+        result, _, report = world.scan()
+        self.assertNotIn((102, "orchard", "1.0.0"), listed(result))
+        reason = str(found(report, 102, "orchard"))
+        self.assertIn("version must be", reason)
+        self.assertNotIn("nativeClient disagrees", reason)
+
+        # 4. Early ZIP errors, duplicate index rows, and duplicate manifest keys cannot conceal client markers;
+        # matched server-only controls still fall back on both fresh and cached scans.
+        d2 = manifest(version="2.0.0")
+        raw2 = json.dumps(d2).encode()
+        for fault in ("zip_dup_path", "zip_client_file", "dup_index_row", "dup_manifest_key"):
+            for has_client in (True, False):
+                with self.subTest(fault=fault, has_client=has_client):
+                    world = example_world()
+                    prev, state, _ = world.scan()
+                    if fault == "zip_dup_path":
+                        p = {"mod.json": raw2, "Main.cs": b"", "main.cs": b""}
+                        if has_client:
+                            p["orchard.Client.dll"] = managed_dll()
+                        world.publish(102, d2, "mods/orchard/", package=p)
+                    elif fault == "zip_client_file":
+                        packed_m = dict(d2, nativeClient={"required": True}) if has_client else d2
+                        world.publish(102, d2, "mods/orchard/",
+                                      package={"mod.json": json.dumps(packed_m).encode(), "Main.cs": b"", "Client": b"note"})
+                    elif fault == "dup_index_row":
+                        world.publish(102, d2, "mods/orchard/")
+                        rows = list(world.repos[102]["index"])
+                        rows.append(dict(rows[-1], **({"nativeClient": {"required": True}} if has_client else {})))
+                        world.repos[102]["files"]["refs/tags/orchard-v2.0.0"]["mods.json"] = json.dumps(
+                            {"version": 1, "mods": rows}).encode()
+                    else:
+                        world.publish(102, d2, "mods/orchard/")
+                        dup_doc = ('{"id":"orchard","id":"orchard","version":"2.0.0"'
+                                   + (',"nativeClient":{"required":true}}' if has_client else '}'))
+                        world.repos[102]["files"]["refs/tags/orchard-v2.0.0"]["mods/orchard/mod.json"] = dup_doc.encode()
+                    for _ in range(2):
+                        prev, state, report = world.scan(prev, state)
+                        self.assertEqual(report["status"], "ok")
+                        self.assertEqual((102, "orchard", "1.0.0") in listed(prev), not has_client)
+
+        # 5. changes_since reports client-added, client-changed, and client-removed transitions.
+        world = example_world()
+        server_snap, state, _ = world.scan()
+        world.publish(101, data, package=pkg)
+        lece_snap, state, rep_add = world.scan(server_snap, state)
+        self.assertIn("client-added", [c["change"] for c in rep_add["changes"] if c["repositoryId"] == 101])
+        edited_rows = json.loads(json.dumps(listings(lece_snap)))
+        edited_rows[-1]["nativeClient"]["required"] = False
+        self.assertEqual([c["change"] for c in discover.changes_since(lece_snap, edited_rows)], ["client-changed"])
+        world.publish(101, manifest(version="3.0.0"))
+        back_snap, _, rep_rem = world.scan(lece_snap, state)
+        self.assertIn("client-removed", [c["change"] for c in rep_rem["changes"] if c["repositoryId"] == 101])
+
+        # 6. Rules version 4 discards cached rulesVersion 3 rejections so newly eligible LECE releases qualify,
+        # and usable_state rejects a corrupted staged LECE row.
+        v3_state = json.loads(json.dumps(state))
+        v3_state["rulesVersion"] = 3
+        self.assertIsNone(discover.usable_state(v3_state, discover.dump(lece_snap)))
+        bad_staged = json.loads(json.dumps(state))
+        bad_row = json.loads(json.dumps(lece_snap["leceV1"][0]))
+        bad_row["nativeClient"]["replacesCount"] = 0.0
+        bad_key = bad_staged["repos"]["101"]["keys"].pop("orchard")
+        bad_staged["repos"]["101"]["staged"] = {"orchard": [bad_key, bad_row]}
+        self.assertIsNone(discover.usable_state(bad_staged, discover.dump(lece_snap)))
 
     def test_client_transition_stops_fallback_across_scans(self):
         for source in ("manifest", "index", "zip manifest", "client folder", "client dll"):
@@ -1775,6 +1946,25 @@ class HardeningTests(unittest.TestCase):
             (root / "mods").rename(root / "mods-tmp")
             (root / "mods-tmp").rename(root / "Mods")
             self.assertIn("exactly mods", cli(self, World(), "check", "--local", str(root / "Mods" / "orchard"))[1])
+
+            # Local LECE author check validates both mod.json alone and --zip.
+            lece_dir = Path(folder, "lece-mod")
+            (lece_dir / "Server").mkdir(parents=True)
+            (lece_dir / "Server" / "Main.cs").write_text("// script", "utf-8")
+            nc = {"required": True, "sdkVersionRange": ">=1.6.0 <2.0.0", "supportedBuilds": ["3.29.3d"],
+                  "assembly": "orchard.Client.dll"}
+            lece_manifest = manifest(version="2.0.0", nativeClient=nc)
+            (lece_dir / "mod.json").write_text(json.dumps(lece_manifest), "utf-8")
+            lece_zip = Path(folder, "orchard-2.0.0.zip")
+            lece_zip.write_bytes(zipped({"mod.json": json.dumps(lece_manifest).encode(), "Main.cs": b"// script",
+                                         "orchard.Client.dll": managed_dll()}))
+            code, out = cli(self, World(), "check", "--local", str(lece_dir), "--zip", str(lece_zip))
+            self.assertEqual(code, 0, out)
+            self.assertIn("orchard-2.0.0.zip is valid", out)
+            for bad_nc in ({**nc, "sdkVersionRange": "latest"}, {**nc, "payloadDir": "a/b"},
+                           {**nc, "bundleFile": "../x.bin"}, {**nc, "assembly": "con.Client.dll"}):
+                (lece_dir / "mod.json").write_text(json.dumps(manifest(version="2.0.0", nativeClient=bad_nc)), "utf-8")
+                self.assertNotEqual(cli(self, World(), "check", "--local", str(lece_dir))[0], 0)
 
     def test_optional_release_metadata_refreshes_on_cached_releases_and_sanitizes_notes(self):
         world = World()
