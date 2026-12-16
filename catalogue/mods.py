@@ -173,6 +173,12 @@ def _check_sprites(items, name):
     for sprite in items:
         if not isinstance(sprite, dict):
             raise ClientRelease(f"{name}: expected a spritePatches object")
+        # Waypoint binds these fields case-insensitively. A second spelling can
+        # otherwise override a checked value when the package is installed.
+        fields = ("name", "texture", "x1", "y1", "x2", "y2")
+        if (len({k.lower() for k in sprite}) != len(sprite)
+                or any(k.lower() in fields and k not in fields for k in sprite)):
+            raise ClientRelease(f"{name}: use exact lowercase spritePatches property names")
         label, texture = sprite.get("name"), sprite.get("texture")
         if (not isinstance(label, str) or not label.strip() or any(c in label for c in '"\r\n')
                 or label.strip().upper() in seen):
@@ -296,6 +302,7 @@ def index_row(text, mod_id, name="mods.json", client=None):
                 or any(allowed.get(k.lower(), k) != k for k in info)
                 or not (info.keys() & set(allowed.values()))
                 or info.get("rawAccess", False) is not False
+                or any(not isinstance(info[k], list) for k in ("spritePatches", "actionAliases") if k in info)
                 or any(info[k] != client[k] or type(info[k]) is not type(client[k]) for k in info.keys() & client.keys())
                 or "assembly" in info and "assembly" not in client
                 or "hasClientAssembly" in info and info["hasClientAssembly"] is not ("assembly" in client)
@@ -307,9 +314,17 @@ def index_row(text, mod_id, name="mods.json", client=None):
     return mine[0]
 
 
-def check_index(text, mod_id, version, meta, name="mods.json"):
+def check_index(text, mod_id, version, meta, name="mods.json", *, tagged_client=None):
     """A collection index must list the mod once and agree with its mod.json."""
     row = index_row(text, mod_id, name, meta.get("nativeClient"))
+    # Collections may include full patch declarations instead of a compact
+    # summary. Compare those to the tag without adding them to the feed.
+    if tagged_client is not None and "nativeClient" in row:
+        info = row["nativeClient"]
+        for field in ("animationPatches", "spritePatches", "actionAliases"):
+            if (field in info and json.dumps(info[field], sort_keys=True)
+                    != json.dumps(tagged_client.get(field, []), sort_keys=True)):
+                raise ClientRelease(f"{name} nativeClient disagrees with mod.json on {field}")
     check_keys(row, name)
     for field, expected in (("id", mod_id), ("path", "mods/" + mod_id), ("version", version),
                             ("compatibleClientVersions", meta["compatibleClientVersions"])):

@@ -379,7 +379,8 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
                 if index is None:
                     raise Reject(f"mods.json is missing at tag {tag}")
                 if meta is not None:
-                    mods.check_index(index, mod_id, version, meta, f"mods.json at tag {tag}")
+                    mods.check_index(index, mod_id, version, meta, f"mods.json at tag {tag}",
+                                     tagged_client=manifest.get("nativeClient"))
                 else:
                     client = mods.client_summary(manifest, "mod.json") if manifest is not None else None
                     mods.index_row(index, mod_id, f"mods.json at tag {tag}", client)
@@ -1052,7 +1053,7 @@ def check_local(folder, package):
                     index_text = text_of(grandparent / "mods.json", mods.MAX_INDEX)
                     if len(mods.read_index(index_text)) > MAX_COLLECTION:
                         raise Reject(f"mods.json lists more than {MAX_COLLECTION} mods")
-                    mods.check_index(index_text, mod_id, version, meta)
+                    mods.check_index(index_text, mod_id, version, meta, tagged_client=manifest.get("nativeClient"))
                     print("mods.json lists this mod and agrees with its mod.json")
                 elif has_index:
                     raise Reject("rename the collection index to exactly mods.json (GitHub is case-sensitive)")

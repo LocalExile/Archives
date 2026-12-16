@@ -143,9 +143,11 @@ and a nonempty `supportedBuilds` list. These are the game builds, separate from 
   `payloadDir/` can omit the client assembly. Keep any `bundleFile` at the ZIP root,
   separate from server files; a `bundleFile` alone does not replace `assembly` or files
   under `payloadDir/`.
-- Sprite declarations use unique names, relative game texture paths and nonnegative
-  integer coordinates. A texture can come from the game. Its presence in the ZIP
-  is only checked when also listed as an overlay or replacement.
+- Use lowercase sprite fields (`name`, `texture`, `x1`, `y1`, `x2`, `y2`), unique names,
+  relative game texture paths and nonnegative integer coordinates. The texture can
+  come from the game, but the ZIP still needs a client assembly or a file under
+  `payloadDir/`. If `mods.json` includes animation patches, sprites or action aliases,
+  they must match the tagged `mod.json`.
 - Include the server scripts or built server DLL as usual. Run the package check
   above. Waypoint also checks the package against the player's installation and
   asks for confirmation before deploying client files.
