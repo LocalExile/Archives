@@ -381,7 +381,8 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
                 if meta is not None:
                     mods.check_index(index, mod_id, version, meta, f"mods.json at tag {tag}")
                 else:
-                    mods.index_row(index, mod_id, f"mods.json at tag {tag}")
+                    client = mods.client_summary(manifest, "mod.json") if manifest is not None else None
+                    mods.index_row(index, mod_id, f"mods.json at tag {tag}", client)
             except mods.ClientRelease:
                 raise
             except Reject as error:
@@ -813,6 +814,14 @@ def changes_since(previous, rows):
             changes.append((key, "updated", f"{old['version']} -> {new['version']}"))
         elif (old["assetId"], old["sha256"]) != (new["assetId"], new["sha256"]):
             changes.append((key, "asset-replaced", f"version {new['version']} now has a different package"))
+        old_client, new_client = old.get("nativeClient"), new.get("nativeClient")
+        if old_client != new_client:
+            if old_client is None:
+                changes.append((key, "client-added", f"version {new['version']} now declares a LECE client component"))
+            elif new_client is None:
+                changes.append((key, "client-removed", f"version {new['version']} is now server-only"))
+            else:
+                changes.append((key, "client-changed", f"version {new['version']} updated its LECE client summary"))
     return [{"repositoryId": key[0], "mod": key[1], "change": change, "detail": detail}
             for key, change, detail in changes]
 
