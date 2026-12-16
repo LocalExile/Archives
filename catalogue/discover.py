@@ -158,7 +158,8 @@ def identity(meta):
 def gate(meta, policy, require_topic=True):
     """Raise Skip unless this repository may be listed at all."""
     name, repo, _ = identity(meta)
-    if type(meta.get("private")) is not bool or not isinstance(meta.get("topics"), list):
+    if (any(type(meta.get(k)) is not bool for k in ("private", "fork", "archived", "disabled"))
+            or not isinstance(meta.get("topics"), list)):
         raise Unavailable("GitHub returned an incomplete repository record")  # never read as an opt-out
     if repo in policy["official"] or name.lower() == "localexile/localexile-mods":
         raise Skip("official", "official mods are served by the LocalExile-Mods feed, not the community catalogue")
@@ -176,6 +177,20 @@ def gate(meta, policy, require_topic=True):
         raise Skip("opted-out", f"the repository does not have the {TOPIC} topic")
 
 
+def _release_record(item):
+    assets = item.get("assets") if isinstance(item, dict) else None
+    # An incomplete record is GitHub's problem, never evidence against the author.
+    if (not isinstance(assets, list) or type(item.get("id")) is not int
+            or not isinstance(item.get("tag_name"), str)
+            or type(item.get("draft")) is not bool or type(item.get("prerelease")) is not bool
+            or not all(isinstance(a, dict) and type(a.get("id")) is int
+                       and isinstance(a.get("name"), str)
+                       and isinstance(a.get("state"), str) and type(a.get("size")) is int
+                       for a in assets)):
+        raise Unavailable("GitHub returned an incomplete release record")
+    return item
+
+
 def releases_of(gh, base, notes):
     found, seen = [], set()
     for page in range(1, MAX_RELEASE_PAGES + 1):
@@ -187,23 +202,25 @@ def releases_of(gh, base, notes):
         if not isinstance(batch, list):
             raise Unavailable("GitHub returned an unexpected release list")
         for item in batch:
-            assets = item.get("assets") if isinstance(item, dict) else None
-            # An incomplete record is GitHub's problem, never evidence against the author.
-            if (not isinstance(assets, list) or type(item.get("id")) is not int
-                    or not isinstance(item.get("tag_name"), str)
-                    or type(item.get("draft")) is not bool or type(item.get("prerelease")) is not bool
-                    or not all(isinstance(a, dict) and type(a.get("id")) is int
-                               and isinstance(a.get("name"), str)
-                               and isinstance(a.get("state"), str) and type(a.get("size")) is int
-                               for a in assets)):
-                raise Unavailable("GitHub returned an incomplete release record")
+            _release_record(item)
             if item["id"] not in seen:
                 seen.add(item["id"])
                 found.append(item)
         if len(batch) < 50:
-            return found
+            return found, False
     notes.append((None, None, "note", "only the newest 1000 releases were examined"))
-    return found
+    return found, True
+
+
+def release_by_tag(gh, base, tag):
+    """Look up a previously listed release by tag when the 1000-release scan cap was reached."""
+    try:
+        item = gh.json(f"{base}/releases/tags/{quote(tag, safe='')}", limit=16 << 20)
+    except NotFound:
+        return None
+    except TooLarge as error:
+        raise Unavailable("the release could not be read") from error
+    return _release_record(item)
 
 
 def tag_commit(gh, base, tag):
@@ -390,7 +407,8 @@ def evaluate(gh, meta, policy, cache):
         else:
             valid.append(mod_id)
     candidates = {mod_id: [] for mod_id in valid}
-    for release in releases_of(gh, base, notes):
+    releases, truncated = releases_of(gh, base, notes)
+    for release in releases:
         tag = release.get("tag_name")
         match = TAG.fullmatch(tag) if isinstance(tag, str) else None
         if match and match[1] in candidates and not release.get("draft") and not release.get("prerelease"):
@@ -415,14 +433,24 @@ def evaluate(gh, meta, policy, cache):
             notes.append((mod_id, None, "excluded",
                           "excluded by maintainers: " + policy["mods"][meta["id"], mod_id]))
             continue
-        ordered = sorted(candidates[mod_id], key=lambda c: (c[0], c[1]), reverse=True)
-        if not ordered:
-            notes.append((mod_id, None, "skipped", f"no published stable release tagged {mod_id}-v<version>"))
         try:
+            mod_candidates = list(candidates[mod_id])
+            known = cache["keys"].get(mod_id)
+            if truncated and known and known[1]["releaseId"] not in {r["id"] for _, _, r in mod_candidates}:
+                known_tag = f"{mod_id}-v{known[1]['version']}"
+                extra = release_by_tag(gh, base, known_tag)
+                if extra and not extra["draft"] and not extra["prerelease"] and extra["tag_name"] == known_tag:
+                    match = TAG.fullmatch(known_tag)
+                    if match and extra["id"] not in {r["id"] for _, _, r in mod_candidates}:
+                        order = tuple(int(part) for part in match[2].split("."))
+                        mod_candidates.append((order, match[2], extra))
+            ordered = sorted(mod_candidates, key=lambda c: (c[0], c[1]), reverse=True)
+            if not ordered:
+                notes.append((mod_id, None, "skipped", f"no published stable release tagged {mod_id}-v<version>"))
             for _, version, release in ordered[:MAX_TRIES]:
                 try:
                     accepted[mod_id] = check_release(gh, base, layout, mod_id, version, release, policy,
-                                                     cache["keys"].get(mod_id), cache["rejects"], rejects)
+                                                     known, cache["rejects"], rejects)
                     notes.append((mod_id, version, "accepted", "qualifies"))
                     break
                 except Reject as error:
@@ -808,7 +836,7 @@ def load_previous(folder):
     if folder is None:
         return None, None
     try:
-        text = (folder / "catalogue.json").read_text("utf-8")
+        text = (folder / "catalogue.json").read_bytes().decode("utf-8")
         catalogue = read_catalogue(text)
     except (OSError, ValueError) as error:
         raise RunFailed(f"the previous snapshot in {folder} cannot be used: {error}") from error
