@@ -33,7 +33,7 @@ MAX_ID = (1 << 63) - 1
 OPTIONAL = ("publishedUtc", "zipBytes", "downloadCount", "notes")
 MAX_NOTES = 4096
 NOTES_STRIP = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
-RULES_VERSION = 4      # bump whenever validation semantics change so cached verdicts revalidate
+RULES_VERSION = 5      # bump whenever validation semantics change so cached verdicts revalidate
 MAX_COLLECTION = 500   # a collection index listing more mods than this is refused
 MAX_RELEASE_PAGES = 20  # newest 1000 releases of one repository
 MAX_TRIES = 3          # newest releases examined per mod in one run
@@ -379,7 +379,8 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
                 if index is None:
                     raise Reject(f"mods.json is missing at tag {tag}")
                 if meta is not None:
-                    mods.check_index(index, mod_id, version, meta, f"mods.json at tag {tag}")
+                    mods.check_index(index, mod_id, version, meta, f"mods.json at tag {tag}",
+                                     tagged_client=manifest.get("nativeClient"))
                 else:
                     client = mods.client_summary(manifest, "mod.json") if manifest is not None else None
                     mods.index_row(index, mod_id, f"mods.json at tag {tag}", client)
@@ -1052,7 +1053,7 @@ def check_local(folder, package):
                     index_text = text_of(grandparent / "mods.json", mods.MAX_INDEX)
                     if len(mods.read_index(index_text)) > MAX_COLLECTION:
                         raise Reject(f"mods.json lists more than {MAX_COLLECTION} mods")
-                    mods.check_index(index_text, mod_id, version, meta)
+                    mods.check_index(index_text, mod_id, version, meta, tagged_client=manifest.get("nativeClient"))
                     print("mods.json lists this mod and agrees with its mod.json")
                 elif has_index:
                     raise Reject("rename the collection index to exactly mods.json (GitHub is case-sensitive)")

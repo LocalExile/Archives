@@ -138,10 +138,21 @@ and a nonempty `supportedBuilds` list. These are the game builds, separate from 
   (exact case, for example `orchard.Client.dll`) and stay separate from any server DLL.
 - For assets or patches, put the files under `client/` or the single folder named
   by `payloadDir`. List paths relative to that folder with matching case (`.datpatch.json`
-  for `datPatches`, `.textpatch.json` for `textPatches`). A mod with loose assets under
+  for DAT, `.textpatch.json` for text and `.animpatch.json` for animation patches).
+  Each declared patch file must be present in the ZIP. A mod with loose assets under
   `payloadDir/` can omit the client assembly. Keep any `bundleFile` at the ZIP root,
   separate from server files; a `bundleFile` alone does not replace `assembly` or files
   under `payloadDir/`.
+- Use lowercase sprite fields (`name`, `texture`, `x1`, `y1`, `x2`, `y2`), non-empty
+  names that are unique after trimming (case-insensitively), relative game texture
+  paths without quotes or newlines, and ordered nonnegative 32-bit integer coordinates
+  (`x2 >= x1`, `y2 >= y1`; omitted coordinates default to `0`). The texture can come
+  from the game, but the ZIP still needs a client assembly or a file under `payloadDir/`.
+- For `actionAliases`, use exact camelCase keys (`newActionId`, `baseActionId`,
+  optional `mode`: `Both`, `Ranged0` or `Ranged1`), unique printable ASCII IDs without
+  spaces and distinct from `baseActionId`. If `mods.json` includes full client file,
+  patch, sprite or action alias declarations instead of a compact summary, they must
+  match the tagged `mod.json`.
 - Include the server scripts or built server DLL as usual. Run the package check
   above. Waypoint also checks the package against the player's installation and
   asks for confirmation before deploying client files.

@@ -283,7 +283,9 @@ class DiscoveryTests(unittest.TestCase):
                     client = dict(nc, payloadDir="assets", overlays=["Mods/orchard/ui.txt"],
                                   replaces=["Data/BaseItemTypes.datc64"], datPatches=["patches/items.datpatch.json"],
                                   textPatches=["patches/ui.textpatch.json"], bundleFile="orchard.bundle.bin",
-                                  actionAliases=[{"id": "custom_slash"}])
+                                  animationPatches=["patches/walk.animpatch.json"],
+                                  spritePatches=[dict(name="Icon", texture="Art/Icon.dds", x1=0, y1=0, x2=8, y2=8)],
+                                  actionAliases=[{"newActionId": "custom_slash", "baseActionId": "BurningArrow", "mode": "Both"}])
                 else:
                     client = dict(nc, assembly="orchard.Client.dll")
                 data = manifest(version="2.0.0", nativeClient=client)
@@ -298,6 +300,7 @@ class DiscoveryTests(unittest.TestCase):
                         "assets/Data/BaseItemTypes.datc64": b"dat",
                         "assets/patches/items.datpatch.json": b"{}",
                         "assets/patches/ui.textpatch.json": b"{}",
+                        "assets/patches/walk.animpatch.json": b"{}",
                         "orchard.bundle.bin": b"bundle",
                     })
                 else:
@@ -373,6 +376,10 @@ class DiscoveryTests(unittest.TestCase):
                                                    "hasClientAssembly": True, "datPatchesCount": 0}}, True),
             ("capitalized_raw_access", {"nativeClient": {"RawAccess": True, "Required": False}}, False),
             ("case_duplicate_key", {"nativeClient": {"required": True, "Required": True}}, False),
+            ("bad_sprite_list", {"nativeClient": {"spritePatches": None}}, False),
+            ("bad_alias_list", {"nativeClient": {"actionAliases": False}}, False),
+            ("extra_animation", {"nativeClient": {"animationPatches": ["missing.animpatch.json"]}}, False),
+            ("empty_arrays", {"nativeClient": {"animationPatches": [], "spritePatches": []}}, True),
             ("unknown_only", {"nativeClient": {"customOnly": 1}}, False),
             ("mismatched_replaces_list", {"nativeClient": {"required": True, "replaces": ["Data/A.datc64"]}}, False),
             ("wrong_has_client_assembly", {"nativeClient": {"hasClientAssembly": False}}, False),
@@ -395,7 +402,22 @@ class DiscoveryTests(unittest.TestCase):
                     self.assertIn("nativeClient disagrees", str(found(report, 102, "orchard")))
 
         # 2. Client declarations cannot consume the server half or bypass manifest validation.
+        sprite = dict(name="Icon", texture="Art/Icon.dds", x1=0, y1=0, x2=8, y2=8)
         bad_manifests = [
+            ("missing_animation", {**nc, "animationPatches": ["missing.animpatch.json"]}, pkg, "script"),
+            ("wrong_extension", {**nc, "animationPatches": ["a.json"]}, {**pkg, "client/a.json": b"{}"}, "script"),
+            ("unsafe_animation", {**nc, "animationPatches": ["../a.animpatch.json"]}, pkg, "script"),
+            ("animation_casing", {**nc, "AnimationPatches": []}, pkg, "script"),
+            ("missing_dat", {**nc, "datPatches": ["missing.datpatch.json"]}, pkg, "script"),
+            ("missing_text", {**nc, "textPatches": ["missing.textpatch.json"]}, pkg, "script"),
+            ("bad_texture", {**nc, "spritePatches": [dict(sprite, texture="../tex")]}, pkg, "script"),
+            ("duplicate_sprite", {**nc, "spritePatches": [sprite, dict(sprite, name=" icon ")]}, pkg, "script"),
+            ("bad_rectangle", {**nc, "spritePatches": [dict(sprite, x1=10)]}, pkg, "script"),
+            ("overridden_coordinate", {**nc, "spritePatches": [dict(sprite, X1=-1)]}, pkg, "script"),
+            ("capitalized_coordinate", {**nc, "spritePatches": [dict(name="Icon", texture="Art/Icon.dds", X1=-1)]}, pkg, "script"),
+            ("overridden_texture", {**nc, "spritePatches": [dict(sprite, Texture="../bad")]}, pkg, "script"),
+            ("bad_number", {**nc, "spritePatches": [dict(sprite, y2=True)]}, pkg, "script"),
+            ("invalid_sprite", {**nc, "spritePatches": [None]}, pkg, "script"),
             ("bundle_main_cs", {**nc, "bundleFile": "Main.cs"}, pkg, "script"),
             ("payload_dir_main_cs", {**nc, "payloadDir": "Main.cs"}, pkg, "script"),
             ("bundle_server_dll", {**nc, "bundleFile": "orchard.dll"},
@@ -485,17 +507,184 @@ class DiscoveryTests(unittest.TestCase):
         back_snap, _, rep_rem = world.scan(lece_snap, state)
         self.assertIn("client-removed", [c["change"] for c in rep_rem["changes"] if c["repositoryId"] == 101])
 
-        # 6. Rules version 4 discards cached rulesVersion 3 rejections so newly eligible LECE releases qualify,
+        # 6. Recheck older cached entries after the client patch validation upgrade,
         # and usable_state rejects a corrupted staged LECE row.
-        v3_state = json.loads(json.dumps(state))
-        v3_state["rulesVersion"] = 3
-        self.assertIsNone(discover.usable_state(v3_state, discover.dump(lece_snap)))
+        old_state = json.loads(json.dumps(state))
+        old_state["rulesVersion"] = 4
+        self.assertIsNone(discover.usable_state(old_state, discover.dump(lece_snap)))
         bad_staged = json.loads(json.dumps(state))
         bad_row = json.loads(json.dumps(lece_snap["leceV1"][0]))
         bad_row["nativeClient"]["replacesCount"] = 0.0
         bad_key = bad_staged["repos"]["101"]["keys"].pop("orchard")
         bad_staged["repos"]["101"]["staged"] = {"orchard": [bad_key, bad_row]}
         self.assertIsNone(discover.usable_state(bad_staged, discover.dump(lece_snap)))
+
+    def test_lece_patch_validation_aliases_index_and_fallback_hardening(self):
+        nc = dict(required=True, sdkVersionRange=">=1.6.0 <2.0.0", supportedBuilds=["3.29.3d"],
+                  assembly="orchard.Client.dll", replaces=["Data/A.datc64"],
+                  overlays=["Mods/orchard/a.ui"], datPatches=["patches/a.datpatch.json"],
+                  textPatches=["patches/a.textpatch.json"], animationPatches=["patches/walk.animpatch.json"],
+                  bundleFile="orchard.bundle.bin",
+                  spritePatches=[
+                      dict(name="Stra\u00dfe", texture=r"Art\UI\Icon.dds"),
+                      dict(name="STRASSE", texture="Art/UI/Icon2.dds", x1=0, y1=0, x2=2147483647, y2=2147483647),
+                  ],
+                  actionAliases=[
+                      {"newActionId": "Pr3Base", "baseActionId": "BurningArrow"},
+                      {"newActionId": "Pr3Child", "baseActionId": "Pr3Base", "mode": "Ranged1"},
+                      {"newActionId": "Pr3Num", "baseActionId": "BurningArrow", "mode": 2},
+                  ])
+        data = manifest(version="2.0.0", nativeClient=nc)
+        base_files = {
+            "mod.json": json.dumps(data).encode(), "Main.cs": b"// server", "orchard.Client.dll": managed_dll(),
+            "orchard.bundle.bin": b"bundle", "client/Data/A.datc64": b"d", "client/Mods/orchard/a.ui": b"u",
+            "client/patches/a.datpatch.json": b"{}", "client/patches/a.textpatch.json": b"{}",
+            "client/patches/walk.animpatch.json": b"{}",
+        }
+        # 1. Valid sprites (ordinal Strasse/STRASSE, omitted coords, max int, backslash texture),
+        # valid actionAliases (omitted/string/int mode, chained), and default payloadDir in mods.json pass.
+        world = example_world()
+        world.publish(102, data, "mods/orchard/", index_row={"nativeClient": {**nc, "payloadDir": "client"}},
+                      package=base_files)
+        ok_snap, ok_state, ok_rep = world.scan()
+        self.assertEqual(ok_rep["status"], "ok")
+        self.assertEqual(ok_snap["leceV1"][0]["version"], "2.0.0")
+
+        # 2. Collection mods.json content mismatches across all full-declaration fields reject without fallback.
+        for label, override, expected_field in [
+            ("sprite_content", {"spritePatches": [dict(name="Other", texture="Art/Other.dds")]}, "spritePatches"),
+            ("alias_content", {"actionAliases": [{"newActionId": "Other", "baseActionId": "BurningArrow"}]}, "actionAliases"),
+            ("same_len_replaces", {"replaces": ["Data/B.datc64"]}, "replaces"),
+            ("same_len_dat", {"datPatches": ["patches/b.datpatch.json"]}, "datPatches"),
+            ("diff_overlays", {"overlays": ["Mods/orchard/b.ui"]}, "overlays"),
+            ("diff_text", {"textPatches": ["patches/b.textpatch.json"]}, "textPatches"),
+            ("diff_payload_dir", {"payloadDir": "assets"}, "payloadDir"),
+            ("diff_bundle_file", {"bundleFile": "other.bundle.bin"}, "bundleFile"),
+            ("bad_payload_type", {"payloadDir": 123}, "nativeClient disagrees"),
+            ("bad_bundle_type", {"bundleFile": None}, "nativeClient disagrees"),
+        ]:
+            with self.subTest(index_mismatch=label):
+                w = example_world()
+                w.publish(102, data, "mods/orchard/", index_row={"nativeClient": override}, package=base_files)
+                res, _, rep = w.scan()
+                self.assertNotIn("leceV1", res)
+                self.assertNotIn((102, "orchard", "1.0.0"), listed(res))
+                reason = str(found(rep, 102, "orchard"))
+                self.assertIn("nativeClient disagrees", reason)
+                self.assertIn(expected_field, reason)
+
+        # 3. Specific-reason rejections for sprite texture/coords/name, animation paths/ZIP case, and actionAliases.
+        simple_nc = dict(required=True, sdkVersionRange=">=1.6.0", supportedBuilds=["3.29.3d"], assembly="orchard.Client.dll")
+        simple_pkg = {"Main.cs": b"// server", "orchard.Client.dll": managed_dll()}
+        sprite = dict(name="Icon", texture="Art/Icon.dds", x1=0, y1=0, x2=8, y2=8)
+        alias = dict(newActionId="Pr3Arrow", baseActionId="BurningArrow")
+        bad_cases = [
+            ("sprite_quote_tex", {**simple_nc, "spritePatches": [dict(sprite, texture='Art/Bad"Icon.dds')]}, simple_pkg, "spritePatches texture"),
+            ("sprite_lf_tex", {**simple_nc, "spritePatches": [dict(sprite, texture="Art/Bad\nIcon.dds")]}, simple_pkg, "spritePatches texture"),
+            ("sprite_cr_tex", {**simple_nc, "spritePatches": [dict(sprite, texture="Art/Bad\rIcon.dds")]}, simple_pkg, "spritePatches texture"),
+            ("sprite_empty_seg", {**simple_nc, "spritePatches": [dict(sprite, texture="Art//Icon.dds")]}, simple_pkg, "spritePatches texture"),
+            ("sprite_colon_tex", {**simple_nc, "spritePatches": [dict(sprite, texture="C:/Icon.dds")]}, simple_pkg, "spritePatches texture"),
+            ("sprite_empty_name", {**simple_nc, "spritePatches": [dict(sprite, name="  ")]}, simple_pkg, "spritePatches name"),
+            ("sprite_quote_name", {**simple_nc, "spritePatches": [dict(sprite, name='Bad"Name')]}, simple_pkg, "spritePatches name"),
+            ("sprite_y_inverted", {**simple_nc, "spritePatches": [dict(sprite, y1=10, y2=8)]}, simple_pkg, "spritePatches coordinates"),
+            ("sprite_neg_x1", {**simple_nc, "spritePatches": [dict(sprite, x1=-1)]}, simple_pkg, "spritePatches coordinates"),
+            ("sprite_overflow", {**simple_nc, "spritePatches": [dict(sprite, x2=2147483648)]}, simple_pkg, "spritePatches coordinates"),
+            ("anim_leading_space", {**simple_nc, "animationPatches": ["patches/ walk.animpatch.json"]},
+             {**simple_pkg, "client/patches/ walk.animpatch.json": b"{}"}, "animationPatches entries"),
+            ("anim_c1_control", {**simple_nc, "animationPatches": ["patches/walk\x85.animpatch.json"]},
+             {**simple_pkg, "client/patches/walk\x85.animpatch.json": b"{}"}, "animationPatches entries"),
+            ("anim_zip_root", {**simple_nc, "animationPatches": ["walk.animpatch.json"]},
+             {**simple_pkg, "walk.animpatch.json": b"{}"}, "missing nativeClient animationPatches file"),
+            ("anim_zip_case", {**simple_nc, "animationPatches": ["patches/walk.animpatch.json"]},
+             {**simple_pkg, "client/patches/Walk.animpatch.json": b"{}"}, "missing nativeClient animationPatches file"),
+            ("payload_leading_space", {**simple_nc, "payloadDir": " client"}, simple_pkg, "payloadDir"),
+            ("payload_c1_control", {**simple_nc, "payloadDir": "client\x85"}, simple_pkg, "payloadDir"),
+            ("alias_non_list", {**simple_nc, "actionAliases": False}, simple_pkg, "actionAliases array"),
+            ("alias_null_item", {**simple_nc, "actionAliases": [None]}, simple_pkg, "actionAliases object"),
+            ("alias_wrong_keys", {**simple_nc, "actionAliases": [{"id": "custom_slash"}]}, simple_pkg, "actionAliases ID"),
+            ("alias_space_id", {**simple_nc, "actionAliases": [dict(alias, newActionId="Bad ID")]}, simple_pkg, "actionAliases ID"),
+            ("alias_self_base", {**simple_nc, "actionAliases": [dict(newActionId="Same", baseActionId="Same")]}, simple_pkg, "actionAliases ID"),
+            ("alias_dup_id", {**simple_nc, "actionAliases": [alias, dict(alias, baseActionId="Fireball")]}, simple_pkg, "actionAliases ID"),
+            ("alias_bad_mode", {**simple_nc, "actionAliases": [dict(alias, mode="Wrong")]}, simple_pkg, "actionAliases mode"),
+            ("alias_bool_mode", {**simple_nc, "actionAliases": [dict(alias, mode=True)]}, simple_pkg, "actionAliases mode"),
+            ("alias_int_mode_oob", {**simple_nc, "actionAliases": [dict(alias, mode=3)]}, simple_pkg, "actionAliases mode"),
+            ("alias_case_dup", {**simple_nc, "actionAliases": [{**alias, "NewActionId": "Other"}]}, simple_pkg, "actionAliases property names"),
+        ]
+        for label, bad_nc, files_p, expected in bad_cases:
+            with self.subTest(bad_case=label):
+                w = example_world()
+                d = manifest(version="2.0.0", nativeClient=bad_nc)
+                w.publish(101, d, package={**files_p, "mod.json": json.dumps(d).encode()})
+                res, _, rep = w.scan()
+                self.assertNotIn("leceV1", res)
+                self.assertNotIn((101, "orchard", "1.0.0"), listed(res))
+                reason = str(found(rep, 101, "orchard"))
+                self.assertIn("older releases", reason)
+                self.assertIn(expected, reason)
+
+        # 4. Duplicate keys inside a collection row, bad index root with client row, and lone surrogates in
+        # client manifests still stop fallback across fresh and cached scans without poisoning sibling mods.
+        for fault in ("index_row_dup_key", "index_bad_root_case", "manifest_surrogate"):
+            for has_client in (True, False):
+                with self.subTest(fault=fault, has_client=has_client):
+                    w = example_world()
+                    prev, st, _ = w.scan()
+                    w.publish(102, manifest(version="2.0.0"), "mods/orchard/")
+                    if fault == "index_row_dup_key":
+                        # Put a client section on sibling winter to verify sibling rows never poison server-only orchard.
+                        winter_row = dict(w.repos[102]["index"][0], nativeClient={"required": True})
+                        orchard_raw = ('{"id":"orchard","path":"mods/orchard","version":"2.0.0",'
+                                       '"compatibleClientVersions":["0.8.0-beta"],'
+                                       + ('"nativeClient":{"animationPatches":[],"animationPatches":["a.animpatch.json"]}}'
+                                          if has_client else '"kind":"feature","kind":"feature"}'))
+                        raw_idx = '{"version":1,"mods":[' + json.dumps(winter_row) + "," + orchard_raw + "]}"
+                        w.repos[102]["files"]["refs/tags/orchard-v2.0.0"]["mods.json"] = raw_idx.encode()
+                    elif fault == "index_bad_root_case":
+                        rows = list(w.repos[102]["index"])
+                        if has_client:
+                            rows[-1] = dict(rows[-1], nativeClient={"required": True})
+                        w.repos[102]["files"]["refs/tags/orchard-v2.0.0"]["mods.json"] = json.dumps(
+                            {"Version": 1, "mods": rows}).encode()
+                    else:
+                        bad_mod = ('{"id":"orchard","name":"Orchard","author":"Sample","version":"2.0.0",'
+                                   '"compatibleClientVersions":["0.8.0-beta"]'
+                                   + (',"nativeClient":{"spritePatches":[{"name":"\\ud800","texture":"Art/a.dds"}]}}'
+                                      if has_client else ',"description":"\\ud800"}'))
+                        w.repos[102]["files"]["refs/tags/orchard-v2.0.0"]["mods/orchard/mod.json"] = bad_mod.encode()
+                    for _ in range(2):
+                        prev, st, rep = w.scan(prev, st)
+                        self.assertEqual(rep["status"], "ok")
+                        self.assertEqual((102, "orchard", "1.0.0") in listed(prev), not has_client)
+
+        # 5. End-to-end rules v4 -> v5 revalidation rechecks a cached LECE release without changing v1 feed format.
+        v4_world = example_world()
+        bad_tex_nc = {**simple_nc, "spritePatches": [dict(sprite, texture='Art/Bad"Icon.dds')]}
+        bad_tex_data = manifest(version="2.0.0", nativeClient=bad_tex_nc)
+        v4_world.publish(101, bad_tex_data, package={**simple_pkg, "mod.json": json.dumps(bad_tex_data).encode()})
+        # Simulate a v4 snapshot that previously accepted the release before sprite texture quote validation existed.
+        v4_snap, v4_state, _ = example_world().scan()
+        v4_snap["mods"] = [r for r in v4_snap["mods"] if r["repositoryId"] != 101]
+        v4_snap["leceV1"] = [dict(ok_snap["leceV1"][0], repository="sample-author/Orchard",
+                                  repositoryId=101, ownerId=51, layout="single",
+                                  releaseId=v4_world.repos[101]["releases"][0]["id"],
+                                  assetId=v4_world.repos[101]["releases"][0]["assets"][0]["id"],
+                                  sha256=v4_world.repos[101]["releases"][0]["assets"][0]["digest"][7:])]
+        with tempfile.TemporaryDirectory() as tmp:
+            prev_dir = Path(tmp)
+            snap_text = discover.dump(v4_snap)
+            v4_state["rulesVersion"] = 4
+            v4_state["catalogueSha256"] = hashlib.sha256(snap_text.encode()).hexdigest()
+            (prev_dir / "catalogue.json").write_text(snap_text, "utf-8", newline="\n")
+            (prev_dir / "state.json").write_text(discover.dump(v4_state), "utf-8", newline="\n")
+            loaded_prev, loaded_state = discover.load_previous(prev_dir)
+            self.assertIsNone(loaded_state)
+            res, new_state, rep = v4_world.scan(loaded_prev, loaded_state, allow_drop=True)
+            self.assertEqual(rep["status"], "ok")
+            self.assertEqual(new_state["rulesVersion"], discover.RULES_VERSION)
+            self.assertNotIn("leceV1", res)
+            self.assertNotIn((101, "orchard", "1.0.0"), listed(res))
+            self.assertIn("spritePatches texture", str(found(rep, 101, "orchard")))
+            self.assertEqual(listed(res), [(102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
 
     def test_client_transition_stops_fallback_across_scans(self):
         for source in ("manifest", "index", "zip manifest", "client folder", "client dll"):
@@ -1965,6 +2154,31 @@ class HardeningTests(unittest.TestCase):
                            {**nc, "bundleFile": "../x.bin"}, {**nc, "assembly": "con.Client.dll"}):
                 (lece_dir / "mod.json").write_text(json.dumps(manifest(version="2.0.0", nativeClient=bad_nc)), "utf-8")
                 self.assertNotEqual(cli(self, World(), "check", "--local", str(lece_dir))[0], 0)
+
+            # Local collection LECE check compares full patch/sprite/alias declarations in mods.json.
+            col_root = Path(folder, "lece-col")
+            (col_root / ".git").mkdir(parents=True)
+            col_mod = col_root / "mods" / "orchard"
+            (col_mod / "Server").mkdir(parents=True)
+            (col_mod / "Server" / "Main.cs").write_text("// script", "utf-8")
+            full_nc = {**nc, "spritePatches": [{"name": "Icon", "texture": "Art/Icon.dds", "x1": 0, "y1": 0, "x2": 8, "y2": 8}],
+                       "actionAliases": [{"newActionId": "Pr3Arrow", "baseActionId": "BurningArrow", "mode": "Both"}]}
+            col_manifest = manifest(version="2.0.0", nativeClient=full_nc)
+            (col_mod / "mod.json").write_text(json.dumps(col_manifest), "utf-8")
+            base_row = {**col_manifest, "path": "mods/orchard", "type": "script", "settings": False}
+            (col_root / "mods.json").write_text(json.dumps({"version": 1, "mods": [base_row]}), "utf-8")
+            code, out = cli(self, World(), "check", "--local", str(col_mod))
+            self.assertEqual(code, 0, out)
+            self.assertIn("agrees with its mod.json", out)
+            for field, bad_val in (
+                ("spritePatches", [{"name": "Other", "texture": "Art/Other.dds"}]),
+                ("actionAliases", [{"newActionId": "Other", "baseActionId": "BurningArrow"}]),
+            ):
+                bad_row = {**base_row, "nativeClient": {**full_nc, field: bad_val}}
+                (col_root / "mods.json").write_text(json.dumps({"version": 1, "mods": [bad_row]}), "utf-8")
+                code, out = cli(self, World(), "check", "--local", str(col_mod))
+                self.assertNotEqual(code, 0)
+                self.assertIn(field, out)
 
     def test_optional_release_metadata_refreshes_on_cached_releases_and_sanitizes_notes(self):
         world = World()

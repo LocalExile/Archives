@@ -33,8 +33,11 @@ BAD_WIN_CHARS = set('<>:"|?*\x7f/\\')
 META = ("id", "name", "author", "description", "version", "kind", "depends", "leagues",
         "compatibleClientVersions")
 FIELDS = {name.lower(): name for name in META + ("assembly", "enabled", "preload", "path", "type", "settings", "mods")}
+# Paths are relative to payloadDir. Sprites instead reference virtual game textures.
+CLIENT_FILES = {"replaces": None, "overlays": None, "datPatches": ".datpatch.json",
+                "textPatches": ".textpatch.json", "animationPatches": ".animpatch.json"}
 CLIENT_FIELDS = ("required", "sdkVersionRange", "supportedBuilds", "assembly", "rawAccess", "payloadDir",
-                 "replaces", "datPatches", "overlays", "textPatches", "bundleFile")
+                 *CLIENT_FILES, "spritePatches", "actionAliases", "bundleFile")
 CLIENT_SUMMARY_ONLY = ("hasClientAssembly", "replacesCount", "datPatchesCount")
 NATIVE = (".exe", ".so", ".dylib", ".sys")
 HINTS = {
@@ -69,7 +72,18 @@ def check_keys(data, name):
         seen.add(key.lower())
 
 
-def read_manifest(text, name="mod.json"):
+def _index_declares_client(data, mod_id):
+    if not isinstance(data, dict) or mod_id is None:
+        return False
+    return any(
+        isinstance(row, dict) and declares_client(row)
+        and any(k.lower() == "id" and isinstance(v, str) and v.lower() == mod_id for k, v in row.items())
+        for key, rows in data.items() if key.lower() == "mods" and isinstance(rows, list)
+        for row in rows
+    )
+
+
+def read_manifest(text, name="mod.json", *, mod_id=None):
     duplicate = []
 
     def record_duplicates(pairs):
@@ -82,12 +96,18 @@ def read_manifest(text, name="mod.json"):
 
     try:
         data = json.loads(text, object_pairs_hook=record_duplicates, parse_constant=invalid_constant)
-        check_json(data)
     except (ValueError, RecursionError) as error:
         raise Reject(f"{name} is not strict JSON (no comments, trailing commas or duplicate "
                      f"properties): {str(error)[:120]}") from error
+    has_client = (_index_declares_client(data, mod_id) if mod_id is not None
+                  else isinstance(data, dict) and declares_client(data))
+    err = ClientRelease if has_client else Reject
+    try:
+        check_json(data)
+    except (ValueError, RecursionError) as error:
+        raise err(f"{name} is not strict JSON (no comments, trailing commas or duplicate "
+                  f"properties): {str(error)[:120]}") from error
     if duplicate:
-        err = ClientRelease if isinstance(data, dict) and declares_client(data) else Reject
         raise err(f"{name} is not strict JSON (no comments, trailing commas or duplicate "
                   f"properties): duplicate property {duplicate[0]!r}")
     if not isinstance(data, dict):
@@ -101,6 +121,16 @@ def _safe_segment(part):
             and part == part.rstrip(". ")
             and not RESERVED_WIN.match(part)
             and not any(ord(char) < 32 or char in BAD_WIN_CHARS for char in part))
+
+
+def _clean_segment(part):
+    """Reject leading/non-ASCII whitespace and C1 controls refused by LECE path validators."""
+    return part == part.strip() and not any(0x80 <= ord(char) <= 0x9f for char in part)
+
+
+def _ordinal_key(text):
+    """Approximate .NET OrdinalIgnoreCase without multi-character expansions such as ß -> SS."""
+    return "".join(char.upper() if len(char.upper()) == 1 else char for char in text.strip())
 
 
 def assembly_of(manifest, mod_id, name="mod.json"):
@@ -163,6 +193,62 @@ def _safe_rel_path(path, payload):
     return len(parts) <= MAX_DEPTH and all(_safe_segment(part) for part in parts)
 
 
+def _check_sprites(items, name):
+    if not isinstance(items, list):
+        raise ClientRelease(f"{name}: expected a nativeClient spritePatches array")
+    seen = set()
+    for sprite in items:
+        if not isinstance(sprite, dict):
+            raise ClientRelease(f"{name}: expected a spritePatches object")
+        # Waypoint binds these fields case-insensitively. A second spelling can
+        # otherwise override a checked value when the package is installed.
+        fields = ("name", "texture", "x1", "y1", "x2", "y2")
+        if (len({k.lower() for k in sprite}) != len(sprite)
+                or any(k.lower() in fields and k not in fields for k in sprite)):
+            raise ClientRelease(f"{name}: use exact lowercase spritePatches property names")
+        label, texture = sprite.get("name"), sprite.get("texture")
+        if (not isinstance(label, str) or not label.strip() or any(c in label for c in '"\r\n')
+                or _ordinal_key(label) in seen):
+            raise ClientRelease(f"{name}: invalid or duplicate spritePatches name")
+        seen.add(_ordinal_key(label))
+        if (not isinstance(texture, str) or not texture.strip() or ":" in texture
+                or any(c in texture for c in '"\r\n')
+                or any(part in ("", ".", "..") for part in texture.replace("\\", "/").split("/"))):
+            raise ClientRelease(f"{name}: invalid spritePatches texture")
+        coords = [sprite.get(k, 0) for k in ("x1", "y1", "x2", "y2")]
+        x1, y1, x2, y2 = coords
+        if (any(type(v) is not int or not 0 <= v <= 2147483647 for v in coords)
+                or x2 < x1 or y2 < y1):
+            raise ClientRelease(f"{name}: invalid spritePatches coordinates")
+
+
+def _valid_action_id(value):
+    return isinstance(value, str) and 0 < len(value) < 256 and all(32 < ord(c) < 127 for c in value)
+
+
+def _check_action_aliases(items, name):
+    if not isinstance(items, list):
+        raise ClientRelease(f"{name}: expected a nativeClient actionAliases array")
+    canonical = {k.lower(): k for k in ("newActionId", "baseActionId", "mode")}
+    seen = set()
+    for alias in items:
+        if not isinstance(alias, dict):
+            raise ClientRelease(f"{name}: expected an actionAliases object")
+        if (len({k.lower() for k in alias}) != len(alias)
+                or any(canonical.get(k.lower(), k) != k for k in alias)):
+            raise ClientRelease(f"{name}: use exact camelCase actionAliases property names")
+        new_id, base_id = alias.get("newActionId"), alias.get("baseActionId")
+        if (not _valid_action_id(new_id) or not _valid_action_id(base_id)
+                or new_id == base_id or new_id in seen):
+            raise ClientRelease(f"{name}: invalid or duplicate actionAliases ID")
+        seen.add(new_id)
+        if "mode" in alias:
+            mode = alias["mode"]
+            if not (isinstance(mode, str) and mode.lower() in ("both", "ranged0", "ranged1")
+                    or type(mode) is int and mode in (0, 1, 2)):
+                raise ClientRelease(f"{name}: invalid actionAliases mode")
+
+
 def client_summary(manifest, name):
     """Project only display/compatibility data. The ZIP is bound by its own digest."""
     if not declares_client(manifest):
@@ -179,7 +265,8 @@ def client_summary(manifest, name):
     if nc.get("rawAccess", False) is not False:
         raise ClientRelease(f"{name}: nativeClient RawAccess is not eligible")
     payload = nc.get("payloadDir", "client")
-    if not isinstance(payload, str) or not _safe_segment(payload) or payload.lower() in ("mod.json", "settings.json"):
+    if (not isinstance(payload, str) or not _safe_segment(payload) or not _clean_segment(payload)
+            or payload.lower() in ("mod.json", "settings.json")):
         raise ClientRelease(f"{name}: nativeClient payloadDir must be one folder name")
     bundle = nc.get("bundleFile") if "bundleFile" in nc else None
     if "bundleFile" in nc:
@@ -187,12 +274,16 @@ def client_summary(manifest, name):
                 or bundle.lower() in ("mod.json", "settings.json", payload.lower())
                 or bundle.lower().endswith((".cs", ".dll", ".csproj"))):
             raise ClientRelease(f"{name}: nativeClient bundleFile must name a bundle file at the root of the ZIP")
-    for field, suffix in (("replaces", None), ("datPatches", ".datpatch.json"),
-                          ("overlays", None), ("textPatches", ".textpatch.json")):
+    if "spritePatches" in nc:
+        _check_sprites(nc["spritePatches"], name)
+    if "actionAliases" in nc:
+        _check_action_aliases(nc["actionAliases"], name)
+    for field, suffix in CLIENT_FILES.items():
         if field in nc:
             items = nc[field]
             if (not isinstance(items, list) or len(items) > MAX_FILES
                     or any(not _safe_rel_path(v, payload) or (suffix and not v.lower().endswith(suffix))
+                           or (field == "animationPatches" and not all(_clean_segment(p) for p in v.split("/")))
                            for v in items)):
                 raise ClientRelease(f"{name}: invalid nativeClient {field} entries")
     summary = {k: nc[k] for k in ("required", "sdkVersionRange", "supportedBuilds", "assembly") if k in nc}
@@ -241,19 +332,23 @@ def listing_meta(manifest, mod_id, version, name="mod.json"):
     return meta
 
 
-def read_index(text, name="mods.json"):
+def read_index(text, name="mods.json", *, mod_id=None):
     """The rows of a collection index."""
-    data = read_manifest(text, name)
-    check_keys(data, name)
+    data = read_manifest(text, name, mod_id=mod_id)
+    err = ClientRelease if _index_declares_client(data, mod_id) else Reject
+    try:
+        check_keys(data, name)
+    except Reject as error:
+        raise err(str(error)) from error
     rows = data.get("mods")
     if type(data.get("version")) is not int or data["version"] != 1 or not isinstance(rows, list):
-        raise Reject(f'{name} must be {{"version": 1, "mods": [...]}}')
+        raise err(f'{name} must be {{"version": 1, "mods": [...]}}')
     return rows
 
 
 def index_row(text, mod_id, name="mods.json", client=None):
     """Find a mod's single row in a collection index and check optional client metadata."""
-    rows = read_index(text, name)
+    rows = read_index(text, name, mod_id=mod_id)
     mine = [row for row in rows if isinstance(row, dict)
             and any(k.lower() == "id" and isinstance(v, str) and v.lower() == mod_id for k, v in row.items())]
     if len(mine) != 1:
@@ -268,21 +363,34 @@ def index_row(text, mod_id, name="mods.json", client=None):
                 or any(allowed.get(k.lower(), k) != k for k in info)
                 or not (info.keys() & set(allowed.values()))
                 or info.get("rawAccess", False) is not False
+                or any(not isinstance(info[k], str) for k in ("payloadDir", "bundleFile") if k in info)
+                or any(not isinstance(info[k], list) for k in ("spritePatches", "actionAliases") if k in info)
                 or any(info[k] != client[k] or type(info[k]) is not type(client[k]) for k in info.keys() & client.keys())
                 or "assembly" in info and "assembly" not in client
                 or "hasClientAssembly" in info and info["hasClientAssembly"] is not ("assembly" in client)
-                or any(not isinstance(info[k], list) or any(not isinstance(v, str) for v in info[k])
-                       or len(info[k]) != client[count_k]
+                or any(not isinstance(info[k], list) or len(info[k]) != client[count_k]
                        for k, count_k in (("replaces", "replacesCount"), ("datPatches", "datPatchesCount")) if k in info)
                 or any(not isinstance(info[k], list) or any(not isinstance(v, str) for v in info[k])
-                       for k in ("overlays", "textPatches") if k in info)):
+                       for k in CLIENT_FILES if k in info)):
             raise ClientRelease(f"{name} nativeClient disagrees with mod.json")
     return mine[0]
 
 
-def check_index(text, mod_id, version, meta, name="mods.json"):
+def check_index(text, mod_id, version, meta, name="mods.json", *, tagged_client=None):
     """A collection index must list the mod once and agree with its mod.json."""
     row = index_row(text, mod_id, name, meta.get("nativeClient"))
+    # Collections may include full patch declarations instead of a compact
+    # summary. Compare those to the tag without adding them to the feed.
+    if tagged_client is not None and "nativeClient" in row:
+        info = row["nativeClient"]
+        for field in (*CLIENT_FILES, "spritePatches", "actionAliases"):
+            if (field in info and json.dumps(info[field], sort_keys=True)
+                    != json.dumps(tagged_client.get(field, []), sort_keys=True)):
+                raise ClientRelease(f"{name} nativeClient disagrees with mod.json on {field}")
+        if "payloadDir" in info and info["payloadDir"] != tagged_client.get("payloadDir", "client"):
+            raise ClientRelease(f"{name} nativeClient disagrees with mod.json on payloadDir")
+        if "bundleFile" in info and info["bundleFile"] != tagged_client.get("bundleFile"):
+            raise ClientRelease(f"{name} nativeClient disagrees with mod.json on bundleFile")
     check_keys(row, name)
     for field, expected in (("id", mod_id), ("path", "mods/" + mod_id), ("version", version),
                             ("compatibleClientVersions", meta["compatibleClientVersions"])):
@@ -627,7 +735,7 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
             raise ClientRelease("nativeClient payloadDir cannot name a file at the root of the ZIP")
         if "bundleFile" in tagged_client and tagged_client["bundleFile"] not in files:
             raise ClientRelease("nativeClient bundleFile must name a file at the root of the ZIP")
-        for field in ("overlays", "replaces", "datPatches", "textPatches"):
+        for field in CLIENT_FILES:
             for path in tagged_client.get(field, []):
                 if payload + "/" + path not in files:
                     raise ClientRelease(f"missing nativeClient {field} file: {path[:80]!r}")
