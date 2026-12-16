@@ -11,6 +11,7 @@ With Python 3.12 in a virtual environment, run from the repository root
 ```sh
 python -m pip install -r catalogue/requirements.txt
 python catalogue/validate.py catalogue/examples/catalogue.json
+python catalogue/validate.py catalogue/examples/lece.json
 python -m unittest discover -s catalogue -v
 ```
 

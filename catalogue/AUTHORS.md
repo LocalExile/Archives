@@ -129,15 +129,19 @@ Listings, release descriptions and previous versions of the feed are public.
 ## LECE client components
 
 Use the same topic, tag and release process. Keep the same `nativeClient` object in
-the tagged and packaged `mod.json`. A collection may omit the client summary from
-`mods.json`. Include `required` (boolean), `sdkVersionRange` and a nonempty
-`supportedBuilds` list. These are the game builds, separate from LocalExile versions.
+the tagged and packaged `mod.json`, using exact camelCase property names. A collection
+may omit the client summary from `mods.json`, or include one that matches `mod.json`.
+Include `required` (boolean), a SemVer `sdkVersionRange` (for example `>=1.6.0 <2.0.0`)
+and a nonempty `supportedBuilds` list. These are the game builds, separate from LocalExile versions.
 
-- For managed code, name the top-level DLL in `assembly`, for example
-  `orchard.Client.dll`. Keep it separate from any server DLL.
+- For managed code, name the top-level DLL in `assembly`; it must end in `.Client.dll`
+  (exact case, for example `orchard.Client.dll`) and stay separate from any server DLL.
 - For assets or patches, put the files under `client/` or the single folder named
-  by `payloadDir`. List paths relative to that folder with matching case. A mod
-  with assets can omit the client assembly. Keep any `bundleFile` at the ZIP root.
+  by `payloadDir`. List paths relative to that folder with matching case (`.datpatch.json`
+  for `datPatches`, `.textpatch.json` for `textPatches`). A mod with loose assets under
+  `payloadDir/` can omit the client assembly. Keep any `bundleFile` at the ZIP root,
+  separate from server files; a `bundleFile` alone does not replace `assembly` or files
+  under `payloadDir/`.
 - Include the server scripts or built server DLL as usual. Run the package check
   above. Waypoint also checks the package against the player's installation and
   asks for confirmation before deploying client files.
@@ -174,7 +178,7 @@ Run `python discover.py check your-name/your-repository`. Common answers:
 | mod.json version must be … to match the release tag | The tag, the `mod.json` at that tag and the ZIP must all carry the same version. |
 | mod.json in the ZIP differs from mod.json at the release tag | Rebuild the ZIP from the tagged commit. |
 | mod.json must be at the top level of the ZIP | Zip the contents of the mod folder, not the folder itself. |
-| the ZIP must contain the .cs files at its top level | Script mod: move the scripts out of `Server/` when zipping, and leave out any `.dll` or `.csproj`. |
+| the ZIP must contain the .cs files at its top level | Script mod: move the scripts out of `Server/` when zipping, and leave out any server `.dll` or `.csproj`. |
 | the ZIP must contain the built … at its top level | Compiled mod: add the built DLL with exactly that name, or set `assembly` in `mod.json`. |
 | settings.json must be present in both … or in neither | Add `settings.json` to the ZIP, or remove it from the ZIP if the repository has none. |
 | no SHA-256 for … | Attach `<id>-<version>.zip.sha256` containing the hash (step 2). |

@@ -89,6 +89,7 @@ From the catalogue directory with Python 3.12, run
 ```sh
 python -m pip install -r requirements.txt
 python validate.py examples/catalogue.json
+python validate.py examples/lece.json
 python -m unittest -v
 ```
 

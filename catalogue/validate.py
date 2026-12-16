@@ -58,23 +58,28 @@ def read_catalogue(text):
         raise ValueError("maximum nesting depth is 64") from error
     check_json(data)
     # Bound array lengths before jsonschema uniqueItems can fall back to O(n^2) comparisons.
-    if isinstance(data, dict) and isinstance(data.get("mods"), list):
-        if not isinstance(data.get("leceV1", []), list):
+    if isinstance(data, dict):
+        if "leceV1" in data and not isinstance(data["leceV1"], list):
             raise ValueError("leceV1 must be an array")
-        if len(data["mods"]) + len(data.get("leceV1", [])) > 10000:
-            raise ValueError("$.mods: exceeds 10000 listings")
-        for index, mod in enumerate(listings(data)):
-            if isinstance(mod, dict):
-                client = mod.get("nativeClient")
-                if isinstance(client, dict):
-                    builds = client.get("supportedBuilds")
-                    if isinstance(builds, list) and len(builds) > 64:
-                        raise ValueError("Too many supported builds")
-                    if any(type(client.get(k)) is not int for k in ("replacesCount", "datPatchesCount")):
-                        raise ValueError("Invalid LECE counts")
-                for field, limit in (("depends", 128), ("compatibleClientVersions", 64)):
-                    if isinstance(mod.get(field), list) and len(mod[field]) > limit:
-                        raise ValueError(f"mods[{index}].{field}: exceeds {limit} items")
+        total = 0
+        for section in ("mods", "leceV1"):
+            rows = data.get(section)
+            if not isinstance(rows, list):
+                continue
+            total += len(rows)
+            if total > 10000:
+                raise ValueError(f"$.{section}: exceeds 10000 listings")
+            for index, mod in enumerate(rows):
+                if isinstance(mod, dict):
+                    if section == "leceV1":
+                        client = mod.get("nativeClient")
+                        if isinstance(client, dict):
+                            builds = client.get("supportedBuilds")
+                            if isinstance(builds, list) and len(builds) > 64:
+                                raise ValueError(f"{section}[{index}].nativeClient.supportedBuilds: exceeds 64 items")
+                    for field, limit in (("depends", 128), ("compatibleClientVersions", 64)):
+                        if isinstance(mod.get(field), list) and len(mod[field]) > limit:
+                            raise ValueError(f"{section}[{index}].{field}: exceeds {limit} items")
     error = next(VALIDATOR.iter_errors(data), None)
     if error:
         raise ValueError(f"{error.json_path}: {error.message[:240]}")
@@ -83,30 +88,35 @@ def read_catalogue(text):
     datetime.strptime(data["generatedUtc"], "%Y-%m-%dT%H:%M:%SZ")
     repos, names, owners, logins = {}, {}, {}, {}
     keys, releases, assets = set(), set(), set()
-    for index, mod in enumerate(listings(data)):
+    rows = [("mods", i, m) for i, m in enumerate(data["mods"])] + [
+        ("leceV1", i, m) for i, m in enumerate(data.get("leceV1", []))]
+    for section, index, mod in rows:
         repo, owner = mod["repositoryId"], mod["ownerId"]
         name = mod["repository"].lower()
         login = name.split("/")[0]
         identity = (name, owner, mod["layout"])
         key = (repo, mod["id"])
         if any(type(mod[k]) is not int for k in ("repositoryId", "ownerId", "releaseId", "assetId")):
-            raise ValueError(f"mods[{index}]: expected integer IDs")
+            raise ValueError(f"{section}[{index}]: expected integer IDs")
         if any(k in mod and type(mod[k]) is not int for k in ("zipBytes", "downloadCount")):
-            raise ValueError(f"mods[{index}]: expected integer release metadata")
+            raise ValueError(f"{section}[{index}]: expected integer release metadata")
+        if "nativeClient" in mod and any(type(mod["nativeClient"][k]) is not int
+                                         for k in ("replacesCount", "datPatchesCount")):
+            raise ValueError(f"{section}[{index}]: expected integer LECE counts")
         if "publishedUtc" in mod:
             datetime.strptime(mod["publishedUtc"], "%Y-%m-%dT%H:%M:%SZ")
         if repo == 1449354012 or name == "localexile/localexile-mods" or mod["id"] in mod["depends"]:
-            raise ValueError(f"mods[{index}]: official repository or self-dependency")
+            raise ValueError(f"{section}[{index}]: official repository or self-dependency")
         if owners.setdefault(owner, login) != login or logins.setdefault(login, owner) != owner:
-            raise ValueError(f"mods[{index}]: inconsistent publisher identity")
+            raise ValueError(f"{section}[{index}]: inconsistent publisher identity")
         if mod["releaseId"] in releases or mod["assetId"] in assets:
-            raise ValueError(f"mods[{index}]: reused release or asset")
+            raise ValueError(f"{section}[{index}]: reused release or asset")
         releases.add(mod["releaseId"])
         assets.add(mod["assetId"])
         if key in keys or (repo in repos and mod["layout"] == "single"):
-            raise ValueError(f"mods[{index}]: duplicate listing or multiple root mods")
+            raise ValueError(f"{section}[{index}]: duplicate listing or multiple root mods")
         if repos.setdefault(repo, identity) != identity or names.setdefault(name, repo) != repo:
-            raise ValueError(f"mods[{index}]: inconsistent repository identity")
+            raise ValueError(f"{section}[{index}]: inconsistent repository identity")
         keys.add(key)
     return data
 

@@ -23,4 +23,5 @@ jobs:
           python -m pip install --ignore-installed --only-binary=:all: --require-hashes
           -r requirements-ci.txt
       - run: python validate.py examples/catalogue.json
+      - run: python validate.py examples/lece.json
       - run: python -m unittest -v
