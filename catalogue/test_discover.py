@@ -285,7 +285,7 @@ class DiscoveryTests(unittest.TestCase):
                                   textPatches=["patches/ui.textpatch.json"], bundleFile="orchard.bundle.bin",
                                   animationPatches=["patches/walk.animpatch.json"],
                                   spritePatches=[dict(name="Icon", texture="Art/Icon.dds", x1=0, y1=0, x2=8, y2=8)],
-                                  actionAliases=[{"id": "custom_slash"}])
+                                  actionAliases=[{"newActionId": "custom_slash", "baseActionId": "BurningArrow", "mode": "Both"}])
                 else:
                     client = dict(nc, assembly="orchard.Client.dll")
                 data = manifest(version="2.0.0", nativeClient=client)

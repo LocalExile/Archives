@@ -106,6 +106,16 @@ def _safe_segment(part):
             and not any(ord(char) < 32 or char in BAD_WIN_CHARS for char in part))
 
 
+def _clean_segment(part):
+    """Reject leading/non-ASCII whitespace and C1 controls refused by LECE path validators."""
+    return part == part.strip() and not any(0x80 <= ord(char) <= 0x9f for char in part)
+
+
+def _ordinal_key(text):
+    """Approximate .NET OrdinalIgnoreCase without multi-character expansions such as ß -> SS."""
+    return "".join(char.upper() if len(char.upper()) == 1 else char for char in text.strip())
+
+
 def assembly_of(manifest, mod_id, name="mod.json"):
     """File name of the compiled server assembly, as Waypoint will look for it."""
     assembly = manifest.get("assembly", mod_id + ".dll")
@@ -181,10 +191,11 @@ def _check_sprites(items, name):
             raise ClientRelease(f"{name}: use exact lowercase spritePatches property names")
         label, texture = sprite.get("name"), sprite.get("texture")
         if (not isinstance(label, str) or not label.strip() or any(c in label for c in '"\r\n')
-                or label.strip().upper() in seen):
+                or _ordinal_key(label) in seen):
             raise ClientRelease(f"{name}: invalid or duplicate spritePatches name")
-        seen.add(label.strip().upper())
+        seen.add(_ordinal_key(label))
         if (not isinstance(texture, str) or not texture.strip() or ":" in texture
+                or any(c in texture for c in '"\r\n')
                 or any(part in ("", ".", "..") for part in texture.replace("\\", "/").split("/"))):
             raise ClientRelease(f"{name}: invalid spritePatches texture")
         coords = [sprite.get(k, 0) for k in ("x1", "y1", "x2", "y2")]
@@ -192,6 +203,33 @@ def _check_sprites(items, name):
         if (any(type(v) is not int or not 0 <= v <= 2147483647 for v in coords)
                 or x2 < x1 or y2 < y1):
             raise ClientRelease(f"{name}: invalid spritePatches coordinates")
+
+
+def _valid_action_id(value):
+    return isinstance(value, str) and 0 < len(value) < 256 and all(32 < ord(c) < 127 for c in value)
+
+
+def _check_action_aliases(items, name):
+    if not isinstance(items, list):
+        raise ClientRelease(f"{name}: expected a nativeClient actionAliases array")
+    canonical = {k.lower(): k for k in ("newActionId", "baseActionId", "mode")}
+    seen = set()
+    for alias in items:
+        if not isinstance(alias, dict):
+            raise ClientRelease(f"{name}: expected an actionAliases object")
+        if (len({k.lower() for k in alias}) != len(alias)
+                or any(canonical.get(k.lower(), k) != k for k in alias)):
+            raise ClientRelease(f"{name}: use exact camelCase actionAliases property names")
+        new_id, base_id = alias.get("newActionId"), alias.get("baseActionId")
+        if (not _valid_action_id(new_id) or not _valid_action_id(base_id)
+                or new_id == base_id or new_id in seen):
+            raise ClientRelease(f"{name}: invalid or duplicate actionAliases ID")
+        seen.add(new_id)
+        if "mode" in alias:
+            mode = alias["mode"]
+            if not (isinstance(mode, str) and mode.lower() in ("both", "ranged0", "ranged1")
+                    or type(mode) is int and mode in (0, 1, 2)):
+                raise ClientRelease(f"{name}: invalid actionAliases mode")
 
 
 def client_summary(manifest, name):
@@ -210,7 +248,8 @@ def client_summary(manifest, name):
     if nc.get("rawAccess", False) is not False:
         raise ClientRelease(f"{name}: nativeClient RawAccess is not eligible")
     payload = nc.get("payloadDir", "client")
-    if not isinstance(payload, str) or not _safe_segment(payload) or payload.lower() in ("mod.json", "settings.json"):
+    if (not isinstance(payload, str) or not _safe_segment(payload) or not _clean_segment(payload)
+            or payload.lower() in ("mod.json", "settings.json")):
         raise ClientRelease(f"{name}: nativeClient payloadDir must be one folder name")
     bundle = nc.get("bundleFile") if "bundleFile" in nc else None
     if "bundleFile" in nc:
@@ -220,13 +259,14 @@ def client_summary(manifest, name):
             raise ClientRelease(f"{name}: nativeClient bundleFile must name a bundle file at the root of the ZIP")
     if "spritePatches" in nc:
         _check_sprites(nc["spritePatches"], name)
-    if "actionAliases" in nc and not isinstance(nc["actionAliases"], list):
-        raise ClientRelease(f"{name}: expected a nativeClient actionAliases array")
+    if "actionAliases" in nc:
+        _check_action_aliases(nc["actionAliases"], name)
     for field, suffix in CLIENT_FILES.items():
         if field in nc:
             items = nc[field]
             if (not isinstance(items, list) or len(items) > MAX_FILES
                     or any(not _safe_rel_path(v, payload) or (suffix and not v.lower().endswith(suffix))
+                           or (field == "animationPatches" and not all(_clean_segment(p) for p in v.split("/")))
                            for v in items)):
                 raise ClientRelease(f"{name}: invalid nativeClient {field} entries")
     summary = {k: nc[k] for k in ("required", "sdkVersionRange", "supportedBuilds", "assembly") if k in nc}
@@ -302,6 +342,7 @@ def index_row(text, mod_id, name="mods.json", client=None):
                 or any(allowed.get(k.lower(), k) != k for k in info)
                 or not (info.keys() & set(allowed.values()))
                 or info.get("rawAccess", False) is not False
+                or any(not isinstance(info[k], str) for k in ("payloadDir", "bundleFile") if k in info)
                 or any(not isinstance(info[k], list) for k in ("spritePatches", "actionAliases") if k in info)
                 or any(info[k] != client[k] or type(info[k]) is not type(client[k]) for k in info.keys() & client.keys())
                 or "assembly" in info and "assembly" not in client
@@ -321,10 +362,14 @@ def check_index(text, mod_id, version, meta, name="mods.json", *, tagged_client=
     # summary. Compare those to the tag without adding them to the feed.
     if tagged_client is not None and "nativeClient" in row:
         info = row["nativeClient"]
-        for field in ("animationPatches", "spritePatches", "actionAliases"):
+        for field in (*CLIENT_FILES, "spritePatches", "actionAliases"):
             if (field in info and json.dumps(info[field], sort_keys=True)
                     != json.dumps(tagged_client.get(field, []), sort_keys=True)):
                 raise ClientRelease(f"{name} nativeClient disagrees with mod.json on {field}")
+        if "payloadDir" in info and info["payloadDir"] != tagged_client.get("payloadDir", "client"):
+            raise ClientRelease(f"{name} nativeClient disagrees with mod.json on payloadDir")
+        if "bundleFile" in info and info["bundleFile"] != tagged_client.get("bundleFile"):
+            raise ClientRelease(f"{name} nativeClient disagrees with mod.json on bundleFile")
     check_keys(row, name)
     for field, expected in (("id", mod_id), ("path", "mods/" + mod_id), ("version", version),
                             ("compatibleClientVersions", meta["compatibleClientVersions"])):
