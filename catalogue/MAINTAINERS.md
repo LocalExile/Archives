@@ -68,6 +68,9 @@ The official LocalExile-Mods indexes and website deployment are independent.
   `localexile-mod`, rechecks every published repository by numeric ID and validates
   layouts, tags, release assets, SHA-256 and ZIP contents. It tries up to three stable
   releases per mod, newest first. A broken new release can fall back to a valid older one.
+  Detecting `nativeClient` in a tagged manifest, collection row or packaged manifest,
+  or finding `Client/` or `*.Client.dll` in the ZIP, stops fallback for that mod.
+  Existing listings removed this way still count toward the loss guard.
 - It applies current exclusions, validates v1 again on disk, checks for unexpected fields,
   verifies the report and enforces **10 MiB of UTF-8**. It never truncates to fit.
   Incomplete searches, missing answers, budget exhaustion and degraded runs issue

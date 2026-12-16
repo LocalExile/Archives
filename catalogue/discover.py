@@ -33,7 +33,7 @@ MAX_ID = (1 << 63) - 1
 OPTIONAL = ("publishedUtc", "zipBytes", "downloadCount", "notes")
 MAX_NOTES = 4096
 NOTES_STRIP = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
-RULES_VERSION = 1      # bump whenever validation semantics change so cached verdicts revalidate
+RULES_VERSION = 2      # bump whenever validation semantics change so cached verdicts revalidate
 MAX_COLLECTION = 500   # a collection index listing more mods than this is refused
 MAX_RELEASE_PAGES = 20  # newest 1000 releases of one repository
 MAX_TRIES = 3          # newest releases examined per mod in one run
@@ -310,6 +310,11 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
         cached.update(optional_meta(release, asset))
         return cached, key
     marker = json.dumps(key)
+    # Preserve the rejection type without interpreting author-facing messages.
+    client_marker = "client:" + marker
+    if client_marker in old_rejects:
+        rejects[client_marker] = old_rejects[client_marker]
+        raise mods.ClientRelease(old_rejects[client_marker])
     if marker in old_rejects:
         rejects[marker] = old_rejects[marker]
         raise Reject(old_rejects[marker])
@@ -366,7 +371,7 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
     if moved:
         raise Unavailable(f"the tag {tag} moved during the scan")
     if verdict:
-        rejects[marker] = str(verdict)[:500]
+        rejects[client_marker if isinstance(verdict, mods.ClientRelease) else marker] = str(verdict)[:500]
         raise verdict
     return fields, key
 
@@ -457,6 +462,9 @@ def evaluate(gh, meta, policy, cache):
                     accepted[mod_id] = check_release(gh, base, layout, mod_id, version, release, policy,
                                                      known, cache["rejects"], rejects)
                     notes.append((mod_id, version, "accepted", "qualifies"))
+                    break
+                except mods.ClientRelease as error:
+                    notes.append((mod_id, version, "skipped", f"{error}. No fallback to older releases."))
                     break
                 except Reject as error:
                     notes.append((mod_id, version, "excluded" if isinstance(error, Excluded) else "skipped",

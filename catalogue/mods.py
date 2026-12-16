@@ -48,6 +48,10 @@ class Reject(Exception):
     """This release or repository does not qualify. The message is written for the author."""
 
 
+class ClientRelease(Reject):
+    """An older server-only build cannot stand in for this client release."""
+
+
 def check_keys(data, name):
     """Waypoint matches property names without regard to case, so spellings must be unambiguous."""
     seen = set()
@@ -88,7 +92,7 @@ def assembly_of(manifest, mod_id, name="mod.json"):
 def listing_meta(manifest, mod_id, version, name="mod.json"):
     """Catalogue metadata from a manifest that must describe exactly this ID and version."""
     if any(key.lower() == "nativeclient" for key in manifest):
-        raise Reject(f"{name} declares nativeClient; client-side mods are not listed by community discovery")
+        raise ClientRelease(f"{name} declares nativeClient; client-side mods are not listed by community discovery")
     check_keys(manifest, name)
     if manifest.get("id") != mod_id:
         raise Reject(f"{name} id must be {mod_id!r}")
@@ -130,7 +134,7 @@ def check_index(text, mod_id, version, meta, name="mods.json"):
     if len(mine) != 1:
         raise Reject(f"{name} must list {mod_id} exactly once")
     if any(key.lower() == "nativeclient" for key in mine[0]):
-        raise Reject(f"{name} declares nativeClient; client-side mods are not listed")
+        raise ClientRelease(f"{name} declares nativeClient; client-side mods are not listed")
     check_keys(mine[0], name)
     for field, expected in (("id", mod_id), ("path", "mods/" + mod_id), ("version", version),
                             ("compatibleClientVersions", meta["compatibleClientVersions"])):
@@ -378,7 +382,7 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         seen.add("/".join(parts).lower())
         folders.update("/".join(parts[:depth]).lower() for depth in range(1, len(parts)))
         if parts[0].lower() == "client":
-            raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
+            raise ClientRelease(f"client-side payload is not accepted: {name[:80]!r}")
         total += info.file_size
         if not name.endswith("/"):
             files[name] = info
@@ -410,7 +414,7 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         name = info.filename
         low = name.lower()
         if low.endswith(".client.dll"):
-            raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
+            raise ClientRelease(f"client-side payload is not accepted: {name[:80]!r}")
         if low.endswith(NATIVE):
             raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
         need = name == "mod.json" or (not name.endswith("/") and low.endswith(".dll"))

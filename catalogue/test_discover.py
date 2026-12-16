@@ -260,6 +260,39 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual([key for key in listed(catalogue) if key[1] == "orchard"],
                          [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0")])
 
+    def test_client_transition_stops_fallback_across_scans(self):
+        for source in ("manifest", "index", "zip manifest", "client folder", "client dll"):
+            with self.subTest(source=source):
+                world = example_world()
+                previous, state, _ = world.scan()
+                data = manifest(version="2.0.0")
+                client = dict(data, nativeClient={"required": False})
+                package = {"mod.json": json.dumps(client if source == "zip manifest" else data).encode(),
+                           "Main.cs": b""}
+                if source in ("client folder", "client dll"):
+                    package["Client/ui.txt" if source == "client folder" else "orchard.Client.dll"] = b""
+                world.publish(102, client if source == "manifest" else data, "mods/orchard/",
+                              index_row={"nativeClient": {}} if source == "index" else None, package=package)
+                for prior, memory in ((None, None), (previous, state)):
+                    result, saved, report = world.scan(prior, memory)
+                    self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                    self.assertEqual(report["status"], "ok")
+                    self.assertIn("older releases", str(found(report, 102, "orchard")))
+                    downloads = world.downloads()
+                    again, _, _ = world.scan(result, saved)
+                    self.assertEqual(listed(again), listed(result))
+                    self.assertEqual(world.downloads(), downloads)
+
+    def test_client_boundary_respects_stable_version_order(self):
+        world = example_world()
+        world.publish(101, manifest(version="2.0.0", nativeClient={}), prerelease=True)
+        self.assertIn((101, "orchard", "1.0.0"), listed(world.scan()[0]))
+        world.repos[101]["releases"][0]["prerelease"] = False
+        world.publish(101, manifest(version="2.1.0"), package={"wrong.txt": b""})
+        self.assertFalse(any(repo == 101 for repo, _, _ in listed(world.scan()[0])))
+        world.publish(101, manifest(version="3.0.0"))
+        self.assertIn((101, "orchard", "3.0.0"), listed(world.scan()[0]))
+
     def test_unchanged_releases_are_not_downloaded_again(self):
         world = example_world()
         catalogue, state, _ = world.scan()
@@ -887,6 +920,7 @@ class ReviewRegressionTests(unittest.TestCase):
                          '{"version": 2, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          "[1]", "not json"):
                 text = text.replace("HASH", state1["catalogueSha256"])
+                text = text.replace('"rulesVersion": 1,', f'"rulesVersion": {discover.RULES_VERSION},')
                 (folder / "state.json").write_text(text, "utf-8")
                 with self.subTest(text=text[:60]):
                     catalogue, state = discover.load_previous(folder)
