@@ -129,6 +129,21 @@ class PublicationTests(unittest.TestCase):
         self.send(ALLOW_DROP="true", REVIEWED=self.preview(ALLOW_DROP="true"))
         self.assertEqual([], self.live()["mods"])
 
+    def test_last_listing_client_transition_requires_drop_review(self):
+        del self.world.repos[102]
+        head = self.bootstrap()
+        self.assertEqual(["1.0.0"], [r["version"] for r in self.live()["mods"]])
+        self.world.publish(101, manifest(version="2.0.0", nativeClient={"required": False}))
+        with self.assertRaises(discover.RunFailed):
+            self.scan(DRY_RUN="false")
+        self.assertEqual(head, feed.head(self.main))
+        cleared = self.send(ALLOW_DROP="true", REVIEWED=self.preview(ALLOW_DROP="true"))
+        self.assertEqual([], self.live()["mods"])
+        downloads = self.world.downloads()
+        self.assertFalse(self.scan(DRY_RUN="false"))
+        self.assertEqual(downloads, self.world.downloads())
+        self.assertEqual(cleared, feed.head(self.main))
+
     def test_metadata_only_update_and_count_batching(self):
         first = self.bootstrap()
         release = self.world.repos[102]["releases"][1]

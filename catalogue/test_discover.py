@@ -273,15 +273,30 @@ class DiscoveryTests(unittest.TestCase):
                     package["Client/ui.txt" if source == "client folder" else "orchard.Client.dll"] = b""
                 world.publish(102, client if source == "manifest" else data, "mods/orchard/",
                               index_row={"nativeClient": {}} if source == "index" else None, package=package)
+                if source == "manifest":
+                    # Real collection indexes omit nativeClient; test tagged mod.json independently.
+                    rows = [{k: v for k, v in row.items() if k != "nativeClient"} for row in world.repos[102]["index"]]
+                    world.repos[102]["index"] = rows
+                    raw_index = json.dumps({"version": 1, "mods": rows}).encode()
+                    world.repos[102]["files"][""]["mods.json"] = raw_index
+                    world.repos[102]["files"]["refs/tags/orchard-v2.0.0"]["mods.json"] = raw_index
                 for prior, memory in ((None, None), (previous, state)):
                     result, saved, report = world.scan(prior, memory)
                     self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
                     self.assertEqual(report["status"], "ok")
                     self.assertIn("older releases", str(found(report, 102, "orchard")))
-                    downloads = world.downloads()
-                    again, _, _ = world.scan(result, saved)
-                    self.assertEqual(listed(again), listed(result))
-                    self.assertEqual(world.downloads(), downloads)
+                    for _ in range(2):
+                        downloads, before = world.downloads(), len(world.calls)
+                        result, saved, _ = world.scan(result, saved)
+                        self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                        self.assertEqual(world.downloads(), downloads)
+                        self.assertFalse([u for u in world.calls[before:] if "?ref=" in u])
+                if source == "manifest":
+                    # A later server-only collection release requalifies even with saved client-rejection state.
+                    world.publish(102, manifest(version="3.0.0"), "mods/orchard/")
+                    recovered, _, _ = world.scan(result, saved)
+                    self.assertEqual(listed(recovered),
+                                     [(101, "orchard", "1.0.0"), (102, "orchard", "3.0.0"), (102, "winter", "1.0.0")])
 
     def test_client_boundary_respects_stable_version_order(self):
         world = example_world()
@@ -289,9 +304,16 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn((101, "orchard", "1.0.0"), listed(world.scan()[0]))
         world.repos[101]["releases"][0]["prerelease"] = False
         world.publish(101, manifest(version="2.1.0"), package={"wrong.txt": b""})
-        self.assertFalse(any(repo == 101 for repo, _, _ in listed(world.scan()[0])))
+        stopped, saved, report = world.scan()
+        self.assertFalse(any(repo == 101 for repo, _, _ in listed(stopped)))
+        versions = {e["version"] for e in report["entries"] if e["repositoryId"] == 101 and e["mod"] == "orchard"}
+        self.assertEqual(versions, {"2.1.0", "2.0.0"})
+        # A valid server-only release above the client boundary still qualifies under broken 2.1.0.
+        world.publish(101, manifest(version="2.0.5"))
+        mid, saved, _ = world.scan(stopped, saved)
+        self.assertIn((101, "orchard", "2.0.5"), listed(mid))
         world.publish(101, manifest(version="3.0.0"))
-        self.assertIn((101, "orchard", "3.0.0"), listed(world.scan()[0]))
+        self.assertIn((101, "orchard", "3.0.0"), listed(world.scan(mid, saved)[0]))
 
     def test_zip_client_detection_is_order_independent_and_folder_exact(self):
         data = manifest(version="2.0.0")
@@ -986,27 +1008,47 @@ class ReviewRegressionTests(unittest.TestCase):
             folder = Path(folder)
             (folder / "catalogue.json").write_text(discover.dump(first), "utf-8", newline="\n")
             for text in (discover.dump(state2),                      # newer state beside an older catalogue
-                         '{"version": true, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
-                         '{"version": 1.0, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": true, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": 1.0, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          '{"version": 1, "rulesVersion": true, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
-                         '{"version": 1, "rulesVersion": 1.0, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": 1, "rulesVersion": FLOAT_RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          '{"version": 1, "rulesVersion": 99, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": "bad"}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": "<b>", "repos": {}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"triedUtc": 5}}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"keys": "x"}}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"keys": {"orchard": [1]}}}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"checked": {"orchard": null}}}}',
-                         '{"version": 1, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"misses": 999}}}',
-                         '{"version": 2, "rulesVersion": 1, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": "bad"}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": "<b>", "repos": {}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"triedUtc": 5}}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"keys": "x"}}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"keys": {"orchard": [1]}}}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"checked": {"orchard": null}}}}',
+                         '{"version": 1, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {"101": {"misses": 999}}}',
+                         '{"version": 2, "rulesVersion": RULES, "catalogueSha256": "HASH", "lastFullSuccessUtc": null, "repos": {}}',
                          "[1]", "not json"):
                 text = text.replace("HASH", state1["catalogueSha256"])
-                text = text.replace('"rulesVersion": 1,', f'"rulesVersion": {discover.RULES_VERSION},')
+                text = text.replace("FLOAT_RULES", str(float(discover.RULES_VERSION)))
+                text = text.replace("RULES", str(discover.RULES_VERSION))
                 (folder / "state.json").write_text(text, "utf-8")
                 with self.subTest(text=text[:60]):
                     catalogue, state = discover.load_previous(folder)
                     self.assertIsNone(state)
                     self.assertEqual(listed(world.scan(catalogue, state, now=NOW + timedelta(hours=2))[0])[0], (101, "orchard", "1.1.0"))
+            # A v1 state holding a plain rejection for a LECE release is discarded and revalidated under v2.
+            v1_world = example_world()
+            v1_cat, v1_state, _ = v1_world.scan()
+            v1_world.publish(102, manifest(version="2.0.0", nativeClient={"required": False}), "mods/orchard/")
+            rel = v1_world.repos[102]["releases"][0]
+            asset = rel["assets"][0]
+            legacy_key = json.dumps(["collection", "orchard-v2.0.0", v1_world.repos[102]["tags"]["orchard-v2.0.0"],
+                                     rel["id"], asset["id"], asset["size"], asset["updated_at"], asset["digest"], None])
+            v1_state = json.loads(json.dumps(v1_state))
+            v1_state["rulesVersion"] = 1
+            v1_state["repos"]["102"]["rejects"][legacy_key] = "mod.json declares nativeClient"
+            (folder / "catalogue.json").write_text(discover.dump(v1_cat), "utf-8", newline="\n")
+            (folder / "state.json").write_text(discover.dump(v1_state), "utf-8", newline="\n")
+            loaded_cat, loaded_state = discover.load_previous(folder)
+            self.assertIsNone(loaded_state)
+            rechecked, _, _ = v1_world.scan(loaded_cat, loaded_state, now=NOW + timedelta(hours=3))
+            self.assertEqual(listed(rechecked), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+            (folder / "catalogue.json").write_text(discover.dump(first), "utf-8", newline="\n")
             (folder / "state.json").write_text(discover.dump(state1), "utf-8")
             self.assertEqual(discover.load_previous(folder)[1], state1)
 
