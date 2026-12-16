@@ -3,7 +3,7 @@
 [Visit Archives](https://localexile.evrywiki.dev) for LocalExile implementation progress,
 historical timelines, guides, Item Inspector and Stat Explorer.
 
-This repository maintains the **community server mod catalogue v1**. It contains the
+This repository maintains the **community mod catalogue v1 for server and dual-side LECE mods**. It contains the
 [format](catalogue/README.md), [author guide](catalogue/AUTHORS.md),
 [schema](catalogue/catalogue.schema.json), [example snapshot](catalogue/examples/catalogue.json),
 the [discovery and publication workflow](catalogue/MAINTAINERS.md) and offline checks.

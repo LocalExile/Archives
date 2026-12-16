@@ -187,3 +187,64 @@ class CatalogueTests(unittest.TestCase):
         case["mods"][0]["notes"] += "x"
         with self.assertRaises(ValueError):
             read_catalogue(json.dumps(case))
+
+    def test_lece_validator_paths_bounds_and_waypoint_fixture_sync(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            validate.main([str(EXAMPLES / "lece.json")])
+        self.assertIn("3 listings", buf.getvalue())
+
+        base = load("lece.json")
+        # Non-array leceV1 fails even when mods is null; combined 10,000 cap and supportedBuilds > 64 are enforced.
+        with self.assertRaisesRegex(ValueError, "leceV1 must be an array"):
+            read_catalogue(json.dumps({**base, "mods": None, "leceV1": {}}))
+        over = json.loads(json.dumps(base))
+        over["mods"] = [base["mods"][0]] * 6000
+        over["leceV1"] = [base["leceV1"][0]] * 4001
+        with self.assertRaisesRegex(ValueError, r"leceV1.*10000"):
+            read_catalogue(json.dumps(over))
+        builds_over = json.loads(json.dumps(base))
+        builds_over["leceV1"][0]["nativeClient"]["supportedBuilds"] = [f"3.29.{i}" for i in range(65)]
+        with self.assertRaisesRegex(ValueError, r"leceV1\[0\]\.nativeClient\.supportedBuilds"):
+            read_catalogue(json.dumps(builds_over))
+        depends_over = json.loads(json.dumps(base))
+        depends_over["leceV1"][0]["depends"] = [f"m{i}" for i in range(129)]
+        with self.assertRaisesRegex(ValueError, r"leceV1\[0\]\.depends"):
+            read_catalogue(json.dumps(depends_over))
+        # mods[] carrying nativeClient fails on schema disallowing nativeClient, not LECE count pre-checks.
+        in_mods = json.loads(json.dumps(base))
+        in_mods["mods"][0]["nativeClient"] = {"required": True}
+        with self.assertRaisesRegex(ValueError, r"\$\.mods\[0\]"):
+            read_catalogue(json.dumps(in_mods))
+        # Additional negative LECE contract cases: duplicate builds, whitespace range, unknown key, bool/float counts.
+        for change in (
+            {"supportedBuilds": ["3.29.3d", "3.29.3d"]},
+            {"sdkVersionRange": "   "},
+            {"extra": 1},
+            {"replacesCount": True},
+            {"datPatchesCount": 0.0},
+        ):
+            with self.subTest(change=change):
+                bad = json.loads(json.dumps(base))
+                bad["leceV1"][0]["nativeClient"].update(change)
+                with self.assertRaises(ValueError):
+                    read_catalogue(json.dumps(bad))
+
+        # check_waypoint.py validates all three shared fixtures including lece.json.
+        with tempfile.TemporaryDirectory() as tmp:
+            fixtures = Path(tmp) / "tests" / "Waypoint.Tests" / "Catalogue"
+            fixtures.mkdir(parents=True)
+            for name in ("catalogue.json", "lece.json", "rejections.json"):
+                (fixtures / name).write_bytes((EXAMPLES / name).read_bytes())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                check_waypoint.main([tmp])
+            self.assertIn("Waypoint fixtures match Archives.", out.getvalue())
+            (fixtures / "lece.json").write_text("{}", "utf-8")
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                check_waypoint.main([tmp])
+            self.assertEqual(cm.exception.code, 2)
+            (fixtures / "lece.json").unlink()
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                check_waypoint.main([tmp])
+            self.assertEqual(cm.exception.code, 2)

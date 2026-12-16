@@ -11,13 +11,13 @@ import continuity
 import discover
 import feed
 import github
-from validate import SCHEMA, read_catalogue
+from validate import listings, SCHEMA, read_catalogue
 
 
 def public_fields(value):
     fields = SCHEMA["$defs"]["mod"]["properties"]
-    return (value.keys() == SCHEMA["properties"].keys()
-            and all(row.keys() <= fields.keys() for row in value["mods"]))
+    return (value.keys() <= SCHEMA["properties"].keys()
+            and all(row.keys() <= fields.keys() for row in listings(value)))
 
 
 def public(text):
@@ -32,7 +32,7 @@ def validate_candidate(path, state, report, live, policy, restore, allow_drop):
     data = path.read_bytes()
     candidate = public(data.decode("utf-8"))
     digest = hashlib.sha256(data).hexdigest()
-    rows = candidate["mods"]
+    rows = listings(candidate)
     if (digest != state["catalogueSha256"] or report["listed"] != len(rows)
             or report["generatedUtc"] != candidate["generatedUtc"] or data != discover.dump(candidate).encode()
             or (live and candidate["generatedUtc"] <= live["generatedUtc"])):
@@ -78,9 +78,9 @@ def review_code(main, base, restore, allow_drop, rows):
 
 def changed(live, candidate, manual):
     if not live or manual or live["generatedUtc"][:10] != candidate["generatedUtc"][:10]:
-        return not live or live["mods"] != candidate["mods"]
+        return not live or listings(live) != listings(candidate)
     # Batch count-only churn until the first change on the next UTC day.
-    return without_counts(live["mods"]) != without_counts(candidate["mods"])
+    return without_counts(listings(live)) != without_counts(listings(candidate))
 
 
 def baseline(base, restore, log):
@@ -133,15 +133,15 @@ def prepare(env, out, now, log):
     if bootstrap == bool(base):
         raise ValueError("Bootstrap is required exactly once, when the catalogue branch does not exist.")
     live, live_text, repair = baseline(base, restore, log)
-    log(f"Public baseline: {base or 'unpublished'} ({len(live['mods']) if live else 0} listings)")
+    log(f"Public baseline: {base or 'unpublished'} ({len(listings(live))} listings)")
     gh = github.GitHub(env["GITHUB_TOKEN"])
     if restore:
         log(f"Restore source: {restore}. Review old releases and digests before confirming.")
         source = public(feed.snapshot(restore))
         candidate, state, report = discover.scan(None, policy, source, None, now, offline=True)
-        report["changes"] = discover.changes_since(live, candidate["mods"])
+        report["changes"] = discover.changes_since(live, listings(candidate))
         report["previousGeneratedUtc"] = live["generatedUtc"]
-        check_publishers(gh, candidate["mods"], policy)
+        check_publishers(gh, listings(candidate), policy)
     else:
         cache = continuity.load(main, live_text)
         if live and not cache:
@@ -152,7 +152,7 @@ def prepare(env, out, now, log):
                 log("Warning: more than two hours since the last complete scan.")
         candidate, state, report = discover.scan(gh, policy, live, cache, now, bootstrap=bootstrap)
 
-    rows = candidate["mods"]
+    rows = listings(candidate)
     discover.write(out, [("report.json", discover.dump(report)), ("report.md", discover.markdown(report)),
                          (feed.FILE, discover.dump(candidate))])
     digest = validate_candidate(out / feed.FILE, state, report, live, policy, restore, allow_drop)

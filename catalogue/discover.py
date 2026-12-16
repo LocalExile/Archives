@@ -17,7 +17,7 @@ import github
 import mods
 from github import Fatal, GitHub, NotFound, TooLarge, Unavailable
 from mods import Reject
-from validate import SCHEMA, check_json, read_catalogue, unique_object
+from validate import listings, SCHEMA, check_json, read_catalogue, unique_object
 
 ROOT = Path(__file__).parent
 TOPIC = "localexile-mod"
@@ -33,7 +33,7 @@ MAX_ID = (1 << 63) - 1
 OPTIONAL = ("publishedUtc", "zipBytes", "downloadCount", "notes")
 MAX_NOTES = 4096
 NOTES_STRIP = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
-RULES_VERSION = 3      # bump whenever validation semantics change so cached verdicts revalidate
+RULES_VERSION = 4      # bump whenever validation semantics change so cached verdicts revalidate
 MAX_COLLECTION = 500   # a collection index listing more mods than this is refused
 MAX_RELEASE_PAGES = 20  # newest 1000 releases of one repository
 MAX_TRIES = 3          # newest releases examined per mod in one run
@@ -330,6 +330,7 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
     check_companion_sha = bool(asset and not digest and companion and policy["sha256"])
     if not check_companion_sha:
         reuse_reject()
+    manifest = None
     try:
         asset_error = None
         if asset is None:
@@ -380,7 +381,8 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
                 if meta is not None:
                     mods.check_index(index, mod_id, version, meta, f"mods.json at tag {tag}")
                 else:
-                    mods.index_row(index, mod_id, f"mods.json at tag {tag}")
+                    client = mods.client_summary(manifest, "mod.json") if manifest is not None else None
+                    mods.index_row(index, mod_id, f"mods.json at tag {tag}", client)
             except mods.ClientRelease:
                 raise
             except Reject as error:
@@ -399,11 +401,13 @@ def check_release(gh, base, layout, mod_id, version, release, policy, known, old
         data = download(gh, base, asset, mods.MAX_ZIP, zip_name)
         if hashlib.sha256(data).hexdigest() != digest:
             raise Reject(f"{zip_name} does not match its published SHA-256")
-        mods.inspect_package(data, mod_id, version, meta, kind, settings, mods.assembly_of(manifest, mod_id))
+        mods.inspect_package(data, mod_id, version, meta, kind, settings, mods.assembly_of(manifest, mod_id),
+                             tagged_client=manifest.get("nativeClient"))
     except Excluded:
         raise  # policy can change, so maintainer decisions are never cached
     except Reject as error:
-        verdict = error
+        # A broken dual-side release still stops fallback to a stale server-only version.
+        verdict = mods.ClientRelease(str(error)) if manifest and mods.declares_client(manifest) else error
     else:
         verdict = None
     # Everything above was read through the tag name. Only trust it if the tag stayed put.
@@ -566,7 +570,7 @@ def row_of(name, repo, owner, layout, fields):
            **{key: fields[key] for key in (
                "id", "name", "author", "description", "version", "kind", "type", "settings", "depends",
                "leagues", "compatibleClientVersions", "releaseId", "assetId", "sha256")}}
-    for key in OPTIONAL:
+    for key in (*OPTIONAL, "nativeClient"):
         if key in fields:
             row[key] = fields[key]
     return row
@@ -577,7 +581,7 @@ def guard_loss(policy, previous, rows, report, *, allow_drop=False, protect_last
     if previous is None or allow_drop:
         return
     current = {(row["repositoryId"], row["id"]) for row in rows}
-    old = previous["mods"]
+    old = listings(previous)
     # An exclusion of an older candidate does not explain the loss of the listed release.
     lost = sum((row["repositoryId"], row["id"]) not in current and not excluded(policy, row)
                for row in old)
@@ -593,7 +597,7 @@ def run(gh, policy, previous, state, now, offline=False, bootstrap=False, allow_
     Nothing is written here, so an interrupted or failed run leaves the last snapshot alone.
     """
     catalogue, state, report = scan(gh, policy, previous, state, now, offline, bootstrap)
-    guard_loss(policy, previous, catalogue["mods"], report, allow_drop=allow_drop)
+    guard_loss(policy, previous, listings(catalogue), report, allow_drop=allow_drop)
     return catalogue, state, report
 
 
@@ -602,7 +606,7 @@ def scan(gh, policy, previous, state, now, offline=False, bootstrap=False):
     stamp = now.strftime(STAMP)
     if previous is None and not bootstrap:
         raise RunFailed("no previous snapshot was supplied; pass --bootstrap to start a new catalogue")
-    old_rows = {(row["repositoryId"], row["id"]): row for row in (previous or {"mods": []})["mods"]}
+    old_rows = {(row["repositoryId"], row["id"]): row for row in listings(previous)}
     old_state = (state or {}).get("repos", {})
     known = sorted({repo for repo, _ in old_rows})
     entries, fresh, retained, new_state, unconfirmed = [], [], [], {}, []
@@ -763,7 +767,10 @@ def scan(gh, policy, previous, state, now, offline=False, bootstrap=False):
                 rows.append(row)
                 note(row["repositoryId"], row["repository"], row["id"], row["version"], source, why)
     rows.sort(key=order)
-    catalogue = {"version": 1, "generatedUtc": stamp, "mods": rows}
+    catalogue = {"version": 1, "generatedUtc": stamp, "mods": [r for r in rows if "nativeClient" not in r]}
+    clients = [r for r in rows if "nativeClient" in r]
+    if clients:
+        catalogue["leceV1"] = clients
     text = dump(catalogue)
     try:
         read_catalogue(text)
@@ -791,7 +798,7 @@ def scan(gh, policy, previous, state, now, offline=False, bootstrap=False):
 
 
 def changes_since(previous, rows):
-    old_rows = {(r["repositoryId"], r["id"]): r for r in (previous or {"mods": []})["mods"]}
+    old_rows = {(r["repositoryId"], r["id"]): r for r in listings(previous)}
     new_rows = {(r["repositoryId"], r["id"]): r for r in rows}
     changes = []
     for key in sorted(set(old_rows) | set(new_rows)):
@@ -807,6 +814,14 @@ def changes_since(previous, rows):
             changes.append((key, "updated", f"{old['version']} -> {new['version']}"))
         elif (old["assetId"], old["sha256"]) != (new["assetId"], new["sha256"]):
             changes.append((key, "asset-replaced", f"version {new['version']} now has a different package"))
+        old_client, new_client = old.get("nativeClient"), new.get("nativeClient")
+        if old_client != new_client:
+            if old_client is None:
+                changes.append((key, "client-added", f"version {new['version']} now declares a LECE client component"))
+            elif new_client is None:
+                changes.append((key, "client-removed", f"version {new['version']} is now server-only"))
+            else:
+                changes.append((key, "client-changed", f"version {new['version']} updated its LECE client summary"))
     return [{"repositoryId": key[0], "mod": key[1], "change": change, "detail": detail}
             for key, change, detail in changes]
 
@@ -1051,7 +1066,7 @@ def check_local(folder, package):
                 raise Reject("the ZIP must be between 1 byte and 64 MiB")
             data = package.read_bytes()
             mods.inspect_package(data, mod_id, version, meta, kind, settings,
-                                 mods.assembly_of(manifest, mod_id), "mod.json in the mod folder")
+                                 mods.assembly_of(manifest, mod_id), "mod.json in the mod folder", manifest.get("nativeClient"))
             print(f"{package.name} is valid. SHA-256 {hashlib.sha256(data).hexdigest()}")
         print("This checks your files as they are now. Discovery reads the commit you tag, so commit first.")
     except OSError as error:

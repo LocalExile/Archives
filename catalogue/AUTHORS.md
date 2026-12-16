@@ -9,10 +9,10 @@ pass to the community catalogue in Waypoint.
 > before the [feed](https://raw.githubusercontent.com/LocalExile/Archives/catalogue/catalogue.json)
 > goes live. Website browsing is a separate project.
 
-The catalogue only covers **server-side** mods for now. A mod whose `mod.json` has a
-`nativeClient` section is not listed. Neither is a release ZIP that contains a `client/`
-folder, a `*.client.dll` file, native binaries (`.exe`, `.so`, `.dylib`, `.sys`) or a `.dll`
-that is not a pure IL-only .NET assembly.
+The catalogue accepts server mods and server mods with a LocalExile Client Extender
+(LECE) component. Standalone client plugins and packages requesting RawAccess are
+outside community discovery. All DLLs must be IL-only .NET assemblies. Leave out native
+binaries (`.exe`, `.so`, `.dylib`, `.sys`).
 
 Being listed is not a review or endorsement. Players see your GitHub account as the publisher.
 
@@ -66,7 +66,7 @@ DLL is not named `<id>.dll`. Write each field name once, spelled exactly as show
    at the top of the ZIP, **not** inside a folder. Include `settings.json` if the repository
    has one, and leave it out if it does not.
    - **Script mod**: put the `.cs` files at the top of the ZIP beside `mod.json`, moved out
-     of `Server/`. No `.dll` or `.csproj`.
+     of `Server/`. No server DLL or `.csproj`.
    - **Compiled mod**: put the built DLL at the top of the ZIP (leave out `.cs` source files
      unless you want the server to compile them alongside the DLL). The DLL must be named
      exactly `<id>.dll` (or the `assembly` name from `mod.json`), capitals included, and be an
@@ -126,14 +126,32 @@ Open your repository on GitHub, click the gear beside **About**, add the topic
 `localexile-mod` and save. A successful scan can then pick it up when discovery is enabled.
 Listings, release descriptions and previous versions of the feed are public.
 
+## LECE client components
+
+Use the same topic, tag and release process. Keep the same `nativeClient` object in
+the tagged and packaged `mod.json`, using exact camelCase property names. A collection
+may omit the client summary from `mods.json`, or include one that matches `mod.json`.
+Include `required` (boolean), a SemVer `sdkVersionRange` (for example `>=1.6.0 <2.0.0`)
+and a nonempty `supportedBuilds` list. These are the game builds, separate from LocalExile versions.
+
+- For managed code, name the top-level DLL in `assembly`; it must end in `.Client.dll`
+  (exact case, for example `orchard.Client.dll`) and stay separate from any server DLL.
+- For assets or patches, put the files under `client/` or the single folder named
+  by `payloadDir`. List paths relative to that folder with matching case (`.datpatch.json`
+  for `datPatches`, `.textpatch.json` for `textPatches`). A mod with loose assets under
+  `payloadDir/` can omit the client assembly. Keep any `bundleFile` at the ZIP root,
+  separate from server files; a `bundleFile` alone does not replace `assembly` or files
+  under `payloadDir/`.
+- Include the server scripts or built server DLL as usual. Run the package check
+  above. Waypoint also checks the package against the player's installation and
+  asks for confirmation before deploying client files.
+
 ## Updates, opting out and identity
 
-- **Update**: publish a new release with a higher version, the same way. The catalogue lists
-  the highest valid stable version. Only the three newest releases of a mod are examined: if
-  a package is broken, the next valid one can stay listed. If discovery finds a
-  `nativeClient` declaration, a `Client/` folder or a `*.Client.dll`, it stops looking
-  at older versions of that mod. Publish a higher server-only version to qualify again.
-  Keep existing ZIPs and tags intact.
+- **Update** by publishing a higher version. Keep existing ZIPs and tags intact.
+  Discovery tries up to three stable versions, newest first. A broken server release
+  can fall back to an older one. When discovery detects a client component, it lists
+  that version if eligible and stops looking at older versions even if validation fails.
 - **Opt out** by removing the topic or archiving the repository. For deleted or private
   repositories discovery normally needs two missing responses. Changes appear after the
   next successful publication and cache refresh. Outages or review of unusually large
@@ -160,13 +178,13 @@ Run `python discover.py check your-name/your-repository`. Common answers:
 | mod.json version must be … to match the release tag | The tag, the `mod.json` at that tag and the ZIP must all carry the same version. |
 | mod.json in the ZIP differs from mod.json at the release tag | Rebuild the ZIP from the tagged commit. |
 | mod.json must be at the top level of the ZIP | Zip the contents of the mod folder, not the folder itself. |
-| the ZIP must contain the .cs files at its top level | Script mod: move the scripts out of `Server/` when zipping, and leave out any `.dll` or `.csproj`. |
+| the ZIP must contain the .cs files at its top level | Script mod: move the scripts out of `Server/` when zipping, and leave out any server `.dll` or `.csproj`. |
 | the ZIP must contain the built … at its top level | Compiled mod: add the built DLL with exactly that name, or set `assembly` in `mod.json`. |
 | settings.json must be present in both … or in neither | Add `settings.json` to the ZIP, or remove it from the ZIP if the repository has none. |
 | no SHA-256 for … | Attach `<id>-<version>.zip.sha256` containing the hash (step 2). |
 | mods.json must list … exactly once | Give the mod one row in `mods.json`, with `version`, `path` and `compatibleClientVersions` matching its `mod.json`. |
 | the newest releases did not qualify; older releases were not examined | Publish a new, valid release. |
-| client-side payload / nativeClient / native binaries | Client-side and native code are not part of community discovery yet. |
+| client-side payload / nativeClient / native binaries | Declare the LECE component in both manifests, check its files and remove native binaries or RawAccess requests. |
 | excluded by maintainers | Open an issue in the Archives repository to ask why. |
 
 Scans run about once an hour when discovery is enabled, and GitHub's search can lag a few

@@ -21,13 +21,21 @@ MAX_INDEX = 1 << 20
 MAX_PATH = 240
 MAX_DEPTH = 32
 ROW = Draft202012Validator({"$ref": "#/$defs/mod", "$defs": SCHEMA["$defs"]})
+CLIENT = Draft202012Validator(SCHEMA["$defs"]["mod"]["properties"]["nativeClient"])
 ID = re.compile(SCHEMA["$defs"]["mod"]["properties"]["id"]["pattern"])
 VERSION = re.compile(r"^(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})(?![\s\S])")
+SEMVER = re.compile(
+    r"^[vV]?(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})"
+    r"(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?(?![\s\S])"
+)
 RESERVED_WIN = re.compile(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)
 BAD_WIN_CHARS = set('<>:"|?*\x7f/\\')
 META = ("id", "name", "author", "description", "version", "kind", "depends", "leagues",
         "compatibleClientVersions")
 FIELDS = {name.lower(): name for name in META + ("assembly", "enabled", "preload", "path", "type", "settings", "mods")}
+CLIENT_FIELDS = ("required", "sdkVersionRange", "supportedBuilds", "assembly", "rawAccess", "payloadDir",
+                 "replaces", "datPatches", "overlays", "textPatches", "bundleFile")
+CLIENT_SUMMARY_ONLY = ("hasClientAssembly", "replacesCount", "datPatchesCount")
 NATIVE = (".exe", ".so", ".dylib", ".sys")
 HINTS = {
     "id": "use 1 to 128 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit, "
@@ -62,12 +70,26 @@ def check_keys(data, name):
 
 
 def read_manifest(text, name="mod.json"):
+    duplicate = []
+
+    def record_duplicates(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result and not duplicate:
+                duplicate.append(key)
+            result[key] = value
+        return result
+
     try:
-        data = json.loads(text, object_pairs_hook=unique_object, parse_constant=invalid_constant)
+        data = json.loads(text, object_pairs_hook=record_duplicates, parse_constant=invalid_constant)
         check_json(data)
     except (ValueError, RecursionError) as error:
         raise Reject(f"{name} is not strict JSON (no comments, trailing commas or duplicate "
                      f"properties): {str(error)[:120]}") from error
+    if duplicate:
+        err = ClientRelease if isinstance(data, dict) and declares_client(data) else Reject
+        raise err(f"{name} is not strict JSON (no comments, trailing commas or duplicate "
+                  f"properties): duplicate property {duplicate[0]!r}")
     if not isinstance(data, dict):
         raise Reject(f"{name} must be a JSON object")
     return data
@@ -89,10 +111,106 @@ def assembly_of(manifest, mod_id, name="mod.json"):
     return assembly
 
 
+def declares_client(data):
+    return any(key.lower() == "nativeclient" for key in data)
+
+
+def _valid_semver(text):
+    match = SEMVER.match(text)
+    if not match or any(int(match[i]) > 2147483647 for i in (1, 2, 3)):
+        return False
+    return match[4] is None or "" not in match[4].split(".")
+
+
+def _valid_sdk_range(expr):
+    """Match Waypoint/LECE SemVerRange.TryParse grammar."""
+    if not isinstance(expr, str) or not expr.strip():
+        return False
+    clauses = [part.strip() for part in expr.split("||")]
+    if not clauses or any(not part for part in clauses):
+        return False
+    ops = (">=", "<=", "==", ">", "<", "=", "^", "~")
+    for clause in clauses:
+        tokens = [token for token in re.split(r"[ ,]+", clause) if token]
+        if not tokens:
+            return False
+        index = 0
+        while index < len(tokens):
+            token = tokens[index]
+            if token in ops:
+                index += 1
+                if index >= len(tokens):
+                    return False
+                token += tokens[index]
+            index += 1
+            if token in ("*", "x", "X"):
+                continue
+            for prefix in ops:
+                if token.startswith(prefix):
+                    token = token[len(prefix):]
+                    break
+            if not _valid_semver(token):
+                return False
+    return True
+
+
+def _safe_rel_path(path, payload):
+    if not isinstance(path, str) or not path or path.startswith("/") or path.endswith("/") or "\\" in path:
+        return False
+    if len(payload) + 1 + len(path) > MAX_PATH:
+        return False
+    parts = path.split("/")
+    return len(parts) <= MAX_DEPTH and all(_safe_segment(part) for part in parts)
+
+
+def client_summary(manifest, name):
+    """Project only display/compatibility data. The ZIP is bound by its own digest."""
+    if not declares_client(manifest):
+        return None
+    nc = manifest.get("nativeClient")
+    if not isinstance(nc, dict) or sum(k.lower() == "nativeclient" for k in manifest) != 1:
+        raise ClientRelease(f"{name}: expected one nativeClient object")
+    canonical = {k.lower(): k for k in CLIENT_FIELDS}
+    summary_only = {k.lower() for k in CLIENT_SUMMARY_ONLY}
+    if (len({k.lower() for k in nc}) != len(nc)
+            or any(canonical.get(k.lower(), k) != k for k in nc)
+            or any(k.lower() in summary_only for k in nc)):
+        raise ClientRelease(f"{name}: ambiguous nativeClient keys")
+    if nc.get("rawAccess", False) is not False:
+        raise ClientRelease(f"{name}: nativeClient RawAccess is not eligible")
+    payload = nc.get("payloadDir", "client")
+    if not isinstance(payload, str) or not _safe_segment(payload) or payload.lower() in ("mod.json", "settings.json"):
+        raise ClientRelease(f"{name}: nativeClient payloadDir must be one folder name")
+    bundle = nc.get("bundleFile") if "bundleFile" in nc else None
+    if "bundleFile" in nc:
+        if (not isinstance(bundle, str) or not _safe_segment(bundle)
+                or bundle.lower() in ("mod.json", "settings.json", payload.lower())
+                or bundle.lower().endswith((".cs", ".dll", ".csproj"))):
+            raise ClientRelease(f"{name}: nativeClient bundleFile must name a bundle file at the root of the ZIP")
+    for field, suffix in (("replaces", None), ("datPatches", ".datpatch.json"),
+                          ("overlays", None), ("textPatches", ".textpatch.json")):
+        if field in nc:
+            items = nc[field]
+            if (not isinstance(items, list) or len(items) > MAX_FILES
+                    or any(not _safe_rel_path(v, payload) or (suffix and not v.lower().endswith(suffix))
+                           for v in items)):
+                raise ClientRelease(f"{name}: invalid nativeClient {field} entries")
+    summary = {k: nc[k] for k in ("required", "sdkVersionRange", "supportedBuilds", "assembly") if k in nc}
+    summary.update(replacesCount=len(nc.get("replaces", [])), datPatchesCount=len(nc.get("datPatches", [])))
+    builds = nc.get("supportedBuilds")
+    client_assembly = summary.get("assembly")
+    if (not isinstance(builds, list) or len(builds) > 64 or not CLIENT.is_valid(summary)
+            or not _valid_sdk_range(summary["sdkVersionRange"])
+            or (client_assembly is not None and (not _safe_segment(client_assembly)
+                                                 or client_assembly.lower() in (payload.lower(), (bundle or "").lower())))):
+        raise ClientRelease(f"{name}: nativeClient requires required, a valid SemVer sdkVersionRange, "
+                            "supportedBuilds and a safe *.Client.dll name if an assembly is declared")
+    return summary
+
+
 def listing_meta(manifest, mod_id, version, name="mod.json"):
     """Catalogue metadata from a manifest that must describe exactly this ID and version."""
-    if any(key.lower() == "nativeclient" for key in manifest):
-        raise ClientRelease(f"{name} declares nativeClient; client-side mods are not listed by community discovery")
+    client = client_summary(manifest, name)
     check_keys(manifest, name)
     if manifest.get("id") != mod_id:
         raise Reject(f"{name} id must be {mod_id!r}")
@@ -112,7 +230,14 @@ def listing_meta(manifest, mod_id, version, name="mod.json"):
     for field in ("name", "author", "compatibleClientVersions"):
         if meta[field] is None:
             raise Reject(f"{name} needs {field}: {HINTS[field]}")
-    assembly_of(manifest, mod_id, name)
+    server_assembly = assembly_of(manifest, mod_id, name)
+    if client is not None:
+        nc = manifest["nativeClient"]
+        if (client.get("assembly") and server_assembly.lower() == client["assembly"].lower()
+                or nc.get("payloadDir", "client").lower() == server_assembly.lower()
+                or (nc.get("bundleFile") or "").lower() == server_assembly.lower()):
+            raise ClientRelease(f"{name}: nativeClient declarations must stay separate from the server assembly")
+        meta["nativeClient"] = client
     return meta
 
 
@@ -126,21 +251,38 @@ def read_index(text, name="mods.json"):
     return rows
 
 
-def index_row(text, mod_id, name="mods.json"):
-    """Find a mod's single row in a collection index and reject declared client entries."""
+def index_row(text, mod_id, name="mods.json", client=None):
+    """Find a mod's single row in a collection index and check optional client metadata."""
     rows = read_index(text, name)
     mine = [row for row in rows if isinstance(row, dict)
             and any(k.lower() == "id" and isinstance(v, str) and v.lower() == mod_id for k, v in row.items())]
     if len(mine) != 1:
-        raise Reject(f"{name} must list {mod_id} exactly once")
-    if any(key.lower() == "nativeclient" for key in mine[0]):
-        raise ClientRelease(f"{name} declares nativeClient; client-side mods are not listed")
+        err = ClientRelease if any(declares_client(row) for row in mine) else Reject
+        raise err(f"{name} must list {mod_id} exactly once")
+    if declares_client(mine[0]):
+        info = mine[0].get("nativeClient")
+        allowed = {k.lower(): k for k in CLIENT_FIELDS + CLIENT_SUMMARY_ONLY}
+        if (client is None or not isinstance(info, dict) or not info
+                or sum(k.lower() == "nativeclient" for k in mine[0]) != 1
+                or len({k.lower() for k in info}) != len(info)
+                or any(allowed.get(k.lower(), k) != k for k in info)
+                or not (info.keys() & set(allowed.values()))
+                or info.get("rawAccess", False) is not False
+                or any(info[k] != client[k] or type(info[k]) is not type(client[k]) for k in info.keys() & client.keys())
+                or "assembly" in info and "assembly" not in client
+                or "hasClientAssembly" in info and info["hasClientAssembly"] is not ("assembly" in client)
+                or any(not isinstance(info[k], list) or any(not isinstance(v, str) for v in info[k])
+                       or len(info[k]) != client[count_k]
+                       for k, count_k in (("replaces", "replacesCount"), ("datPatches", "datPatchesCount")) if k in info)
+                or any(not isinstance(info[k], list) or any(not isinstance(v, str) for v in info[k])
+                       for k in ("overlays", "textPatches") if k in info)):
+            raise ClientRelease(f"{name} nativeClient disagrees with mod.json")
     return mine[0]
 
 
 def check_index(text, mod_id, version, meta, name="mods.json"):
     """A collection index must list the mod once and agree with its mod.json."""
-    row = index_row(text, mod_id, name)
+    row = index_row(text, mod_id, name, meta.get("nativeClient"))
     check_keys(row, name)
     for field, expected in (("id", mod_id), ("path", "mods/" + mod_id), ("version", version),
                             ("compatibleClientVersions", meta["compatibleClientVersions"])):
@@ -153,6 +295,13 @@ def check_row(row):
     for field, limit in (("depends", 128), ("compatibleClientVersions", 64)):
         if isinstance(row.get(field), list) and len(row[field]) > limit:
             raise Reject(f"{field}: {HINTS[field]}")
+    client = row.get("nativeClient")
+    if isinstance(client, dict):
+        builds = client.get("supportedBuilds")
+        if isinstance(builds, list) and len(builds) > 64:
+            raise Reject("nativeClient: too many supported builds")
+        if any(type(client.get(k)) is not int for k in ("replacesCount", "datPatchesCount")):
+            raise Reject("nativeClient: invalid LECE counts")
     error = next(ROW.iter_errors(row), None)
     if error:
         field = str(error.absolute_path[0]) if error.absolute_path else ""
@@ -349,7 +498,8 @@ def _managed(data):
         return False
 
 
-def inspect_package(data, mod_id, version, meta, kind, settings, assembly, source="mod.json at the release tag"):
+def inspect_package(data, mod_id, version, meta, kind, settings, assembly, source="mod.json at the release tag",
+                    tagged_client=None):
     """Check a downloaded release ZIP against its tagged metadata without extracting it."""
     declared = _entry_count(data)
     if not 0 < declared <= MAX_FILES:
@@ -361,6 +511,16 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         raise Reject("the asset is not a readable ZIP archive") from error
     if len(infos) != declared:
         raise Reject("the ZIP does not hold the number of entries it declares")
+    client_assembly = meta.get("nativeClient", {}).get("assembly")
+    # Check client payload markers across all entries before ordinary path or header faults can mask them.
+    for info in infos:
+        raw_name = info.filename
+        norm = raw_name.replace("\\", "/")
+        parts = norm.lstrip("/").rstrip("/").split("/")
+        if tagged_client is None and parts[0].lower() == "client" and (norm.endswith("/") or len(parts) > 1):
+            raise ClientRelease(f"client-side payload is not accepted: {raw_name[:80]!r}")
+        if not norm.endswith("/") and norm.lower().endswith(".client.dll") and raw_name != client_assembly:
+            raise ClientRelease(f"client-side payload is not accepted: {raw_name[:80]!r}")
     files, seen, folders, total = {}, set(), set(), 0
     for info in infos:
         name = info.filename
@@ -390,26 +550,27 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         total += info.file_size
         if not name.endswith("/"):
             files[name] = info
-    # Check client payload markers across all entries so archive order or ordinary packaging faults cannot mask them.
-    for info in infos:
-        name = info.filename
-        parts = name.rstrip("/").split("/")
-        if parts[0].lower() == "client" and (name.endswith("/") or len(parts) > 1):
-            raise ClientRelease(f"client-side payload is not accepted: {name[:80]!r}")
-        if not name.endswith("/") and name.lower().endswith(".client.dll"):
-            raise ClientRelease(f"client-side payload is not accepted: {name[:80]!r}")
+    if client_assembly and (client_assembly not in files or assembly.lower() == client_assembly.lower()):
+        raise ClientRelease("nativeClient assembly must exist separately from the server assembly")
+    early_error = None
     for name in files:
         if name.lower() == "client":
-            raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
-    clash = next((name for name in files if name.lower() in folders), None)
-    if clash:
-        raise Reject(f"a file and a folder share one name in the ZIP: {clash[:80]!r}")
-    if total > MAX_ZIP:
-        raise Reject("the ZIP unpacks to more than 64 MiB")
+            early_error = Reject(f"client-side payload is not accepted: {name[:80]!r}")
+            break
+    if early_error is None:
+        clash = next((name for name in files if name.lower() in folders), None)
+        if clash:
+            early_error = Reject(f"a file and a folder share one name in the ZIP: {clash[:80]!r}")
+    if early_error is None and total > MAX_ZIP:
+        early_error = Reject("the ZIP unpacks to more than 64 MiB")
     if "mod.json" not in files:
+        if early_error is not None:
+            raise early_error
         raise Reject("mod.json must be at the top level of the ZIP, not inside a folder "
                      "(zip the files, not the folder that holds them)")
     if files["mod.json"].file_size > MAX_MANIFEST:
+        if early_error is not None:
+            raise early_error
         raise Reject("mod.json in the ZIP is larger than 128 KiB")
 
     # Compute non-overlapping entry boundaries from sorted header offsets and the central directory start.
@@ -422,6 +583,23 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         if upper <= item.header_offset:
             raise Reject(f"{item.filename[:80]!r} in the ZIP overlaps another entry")
         bounds[id(item)] = upper
+
+    # Inspect the bounded root mod.json before failing on ordinary packaging errors so packaged
+    # nativeClient declarations still prevent fallback to stale server-only versions.
+    manifest_info = files["mod.json"]
+    if early_error is not None:
+        try:
+            raw_manifest = _verify_entry(data, manifest_info, bounds[id(manifest_info)], MAX_MANIFEST, capture=True)
+            manifest = read_manifest(raw_manifest.decode("utf-8-sig"), "mod.json in the ZIP")
+        except ClientRelease:
+            raise
+        except (Reject, UnicodeDecodeError):
+            raise early_error
+        if declares_client(manifest) or json.dumps(manifest.get("nativeClient"), sort_keys=True) != json.dumps(tagged_client, sort_keys=True):
+            raise ClientRelease(f"nativeClient in the ZIP differs from {source}"
+                                if json.dumps(manifest.get("nativeClient"), sort_keys=True) != json.dumps(tagged_client, sort_keys=True)
+                                else str(early_error))
+        raise early_error
 
     # Verify every entry's header, real decompressed size and CRC; capture only mod.json and DLLs.
     remaining, raw_manifest, dlls = MAX_ZIP, b"", {}
@@ -440,7 +618,22 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         manifest = read_manifest(raw_manifest.decode("utf-8-sig"), "mod.json in the ZIP")
     except UnicodeDecodeError as error:
         raise Reject("mod.json in the ZIP is not UTF-8 text") from error
+    if json.dumps(manifest.get("nativeClient"), sort_keys=True) != json.dumps(tagged_client, sort_keys=True):
+        raise ClientRelease(f"nativeClient in the ZIP differs from {source}")
     packed = listing_meta(manifest, mod_id, version, "mod.json in the ZIP")
+    if tagged_client is not None:
+        payload = tagged_client.get("payloadDir", "client")
+        if any("/" not in n and n.lower() == payload.lower() for n in files):
+            raise ClientRelease("nativeClient payloadDir cannot name a file at the root of the ZIP")
+        if "bundleFile" in tagged_client and tagged_client["bundleFile"] not in files:
+            raise ClientRelease("nativeClient bundleFile must name a file at the root of the ZIP")
+        for field in ("overlays", "replaces", "datPatches", "textPatches"):
+            for path in tagged_client.get(field, []):
+                if payload + "/" + path not in files:
+                    raise ClientRelease(f"missing nativeClient {field} file: {path[:80]!r}")
+        has_assets = any(n.startswith(payload + "/") for n in files)
+        if not client_assembly and not has_assets:
+            raise ClientRelease("nativeClient needs a managed client assembly or client assets")
     # A packaged client declaration takes precedence over ordinary binary rejection.
     for name in files:
         if name.lower().endswith(NATIVE):
@@ -454,13 +647,22 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
         if not _managed(content):
             raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
     top = [name for name in files if "/" not in name]
+    excluded_top = set()
+    if tagged_client is not None:
+        excluded_top.add(tagged_client.get("payloadDir", "client").lower())
+        if client_assembly:
+            excluded_top.add(client_assembly.lower())
+        if "bundleFile" in tagged_client:
+            excluded_top.add(tagged_client["bundleFile"].lower())
+    server_top = [name for name in top if name.lower() not in excluded_top]
     if kind == "project":
-        if assembly not in top:
+        if assembly not in server_top:
             raise Reject(f"the repository has a server project (.csproj), so the ZIP must contain the built "
                          f"{assembly[:80]} at its top level, with exactly that name (case matters)")
-    elif not any(name.lower().endswith(".cs") for name in top) or \
-            any(name.lower().endswith((".dll", ".csproj")) for name in files):
+    elif not any(name.lower().endswith(".cs") for name in server_top) or \
+            any(name.lower().endswith((".dll", ".csproj")) for name in files if name != client_assembly):
         raise Reject("the repository holds loose scripts, so the ZIP must contain the .cs files at its top "
-                     "level (move them out of Server/ when zipping) and no .dll or .csproj")
-    if ("settings.json" in top) != settings:
+                     "level (move them out of Server/ when zipping) and no .dll or .csproj "
+                     "(other than a declared nativeClient assembly)")
+    if ("settings.json" in server_top) != settings:
         raise Reject("settings.json must be present in both the mod folder and the ZIP, or in neither")
