@@ -126,8 +126,8 @@ def read_index(text, name="mods.json"):
     return rows
 
 
-def check_index(text, mod_id, version, meta, name="mods.json"):
-    """A collection index must list the mod once and agree with its mod.json."""
+def index_row(text, mod_id, name="mods.json"):
+    """Find a mod's single row in a collection index and reject declared client entries."""
     rows = read_index(text, name)
     mine = [row for row in rows if isinstance(row, dict)
             and any(k.lower() == "id" and isinstance(v, str) and v.lower() == mod_id for k, v in row.items())]
@@ -135,10 +135,16 @@ def check_index(text, mod_id, version, meta, name="mods.json"):
         raise Reject(f"{name} must list {mod_id} exactly once")
     if any(key.lower() == "nativeclient" for key in mine[0]):
         raise ClientRelease(f"{name} declares nativeClient; client-side mods are not listed")
-    check_keys(mine[0], name)
+    return mine[0]
+
+
+def check_index(text, mod_id, version, meta, name="mods.json"):
+    """A collection index must list the mod once and agree with its mod.json."""
+    row = index_row(text, mod_id, name)
+    check_keys(row, name)
     for field, expected in (("id", mod_id), ("path", "mods/" + mod_id), ("version", version),
                             ("compatibleClientVersions", meta["compatibleClientVersions"])):
-        if mine[0].get(field) != expected:
+        if row.get(field) != expected:
             raise Reject(f"{name} disagrees with mod.json on {field} (expected {json.dumps(expected)[:80]})")
 
 

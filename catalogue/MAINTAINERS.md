@@ -70,7 +70,9 @@ The official LocalExile-Mods indexes and website deployment are independent.
   releases per mod, newest first. A broken new release can fall back to a valid older one.
   Detecting `nativeClient` in a tagged manifest, collection row or packaged manifest,
   or finding `Client/` or `*.Client.dll` in the ZIP, stops fallback for that mod.
-  Existing listings removed this way still count toward the loss guard.
+  Existing listings removed this way still count toward the loss guard. Maintainer
+  release, asset or digest exclusions still run first and can fall back to an older
+  version; exclude the mod or repository to keep it unlisted.
 - It applies current exclusions, validates v1 again on disk, checks for unexpected fields,
   verifies the report and enforces **10 MiB of UTF-8**. It never truncates to fit.
   Incomplete searches, missing answers, budget exhaustion and degraded runs issue

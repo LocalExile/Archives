@@ -317,6 +317,63 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
         self.assertNotIn("older releases", str(found(report, 102, "orchard")))
 
+    def test_tagged_client_beats_asset_faults_and_sha256_exclusion_matches_cache(self):
+        mutations = (
+            ("missing_zip", lambda w: w.repos[102]["releases"][0]["assets"].clear()),
+            ("wrong_zip_name", lambda w: w.repos[102]["releases"][0]["assets"][0].update(name="orchard-2.0.0-lece.zip")),
+            ("oversize_zip", lambda w: w.repos[102]["releases"][0]["assets"][0].update(size=mods.MAX_ZIP + 1, fixed=True)),
+            ("missing_digest", lambda w: w.repos[102]["releases"][0]["assets"][0].update(digest=None)),
+        )
+        for label, mutate in mutations:
+            with self.subTest(label=label):
+                world = example_world()
+                world.publish(102, manifest(version="2.0.0", nativeClient={"required": False}), "mods/orchard/")
+                mutate(world)
+                result, saved, report = world.scan()
+                self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                self.assertIn("older releases", str(found(report, 102, "orchard")))
+                before = len(world.calls)
+                again, _, _ = world.scan(result, saved)
+                self.assertEqual(listed(again), listed(result))
+                self.assertFalse([u for u in world.calls[before:] if "?ref=" in u])
+        # Missing ZIP on a server-only release still falls back, and attaching the ZIP later qualifies it.
+        world = example_world()
+        world.publish(101, manifest(version="2.0.0"))
+        saved_asset = world.repos[101]["releases"][0]["assets"].pop()
+        first, state, report = world.scan()
+        self.assertEqual(listed(first), [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+        self.assertIn("one uploaded asset", str(found(report, 101, "orchard")))
+        world.repos[101]["releases"][0]["assets"].append(saved_asset)
+        second, _, _ = world.scan(first, state)
+        self.assertIn((101, "orchard", "2.0.0"), listed(second))
+        # A collection index row declaring nativeClient still stops fallback when mod.json at the tag is missing.
+        world = example_world()
+        world.publish(102, manifest(version="2.0.0"), "mods/orchard/", index_row={"nativeClient": {}})
+        world.repos[102]["files"]["refs/tags/orchard-v2.0.0"].pop("mods/orchard/mod.json")
+        result, _, report = world.scan()
+        self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+        self.assertIn("older releases", str(found(report, 102, "orchard")))
+        # SHA-256 exclusions give identical results on fresh and cached scans, with or without a GitHub digest.
+        for mode in ("github", "companion"):
+            with self.subTest(sha256_exclusion=mode):
+                world = example_world()
+                previous, state, _ = world.scan()
+                if mode == "github":
+                    raw_zip = world.publish(102, manifest(version="2.0.0", nativeClient={"required": False}), "mods/orchard/")
+                    sha = hashlib.sha256(raw_zip).hexdigest()
+                else:
+                    raw_zip = world.publish(102, manifest(version="2.0.0", nativeClient={"required": False}), "mods/orchard/",
+                                            digest=None, companion=b"")
+                    sha = hashlib.sha256(raw_zip).hexdigest()
+                    world.assets[world.repos[102]["releases"][0]["assets"][1]["id"]] = f"{sha}  orchard-2.0.0.zip\n".encode()
+                after_client, client_state, _ = world.scan(previous, state)
+                self.assertEqual(listed(after_client), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                rules = policy({"sha256": sha, "reason": "withdrawn"})
+                fresh, _, _ = world.scan(rules=rules)
+                cached, _, _ = world.scan(after_client, client_state, rules=rules)
+                self.assertEqual(listed(fresh), [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                self.assertEqual(listed(cached), listed(fresh))
+
     def test_unchanged_releases_are_not_downloaded_again(self):
         world = example_world()
         catalogue, state, _ = world.scan()
