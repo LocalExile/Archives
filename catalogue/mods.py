@@ -381,11 +381,20 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
             raise Reject(f"duplicate path in ZIP: {name[:80]!r}")
         seen.add("/".join(parts).lower())
         folders.update("/".join(parts[:depth]).lower() for depth in range(1, len(parts)))
-        if parts[0].lower() == "client":
-            raise ClientRelease(f"client-side payload is not accepted: {name[:80]!r}")
         total += info.file_size
         if not name.endswith("/"):
             files[name] = info
+    # Check client payload markers across all entries so archive order or ordinary packaging faults cannot mask them.
+    for info in infos:
+        name = info.filename
+        parts = name.rstrip("/").split("/")
+        if parts[0].lower() == "client" and (name.endswith("/") or len(parts) > 1):
+            raise ClientRelease(f"client-side payload is not accepted: {name[:80]!r}")
+        if not name.endswith("/") and name.lower().endswith(".client.dll"):
+            raise ClientRelease(f"client-side payload is not accepted: {name[:80]!r}")
+    for name in files:
+        if name.lower() == "client":
+            raise Reject(f"client-side payload is not accepted: {name[:80]!r}")
     clash = next((name for name in files if name.lower() in folders), None)
     if clash:
         raise Reject(f"a file and a folder share one name in the ZIP: {clash[:80]!r}")
@@ -413,8 +422,6 @@ def inspect_package(data, mod_id, version, meta, kind, settings, assembly, sourc
     for info in infos:
         name = info.filename
         low = name.lower()
-        if low.endswith(".client.dll"):
-            raise ClientRelease(f"client-side payload is not accepted: {name[:80]!r}")
         if low.endswith(NATIVE):
             raise Reject(f"native binaries are not accepted (only .NET assemblies): {name[:80]!r}")
         need = name == "mod.json" or (not name.endswith("/") and low.endswith(".dll"))

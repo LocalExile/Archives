@@ -293,6 +293,30 @@ class DiscoveryTests(unittest.TestCase):
         world.publish(101, manifest(version="3.0.0"))
         self.assertIn((101, "orchard", "3.0.0"), listed(world.scan()[0]))
 
+    def test_zip_client_detection_is_order_independent_and_folder_exact(self):
+        data = manifest(version="2.0.0")
+        raw = json.dumps(data).encode()
+        stop_cases = (
+            ("exe_then_client_dll", {"mod.json": raw, "Main.cs": b"", "tools/helper.exe": b"", "orchard.Client.dll": b""}),
+            ("client_dll_then_exe", {"mod.json": raw, "Main.cs": b"", "orchard.Client.dll": b"", "tools/helper.exe": b""}),
+            ("wrapped_client_dll", {"orchard/mod.json": raw, "orchard/orchard.Client.dll": b""}),
+            ("client_dir_entry", {"mod.json": raw, "Main.cs": b"", "Client/": b""}),
+            ("client_dir_file", {"mod.json": raw, "Main.cs": b"", "Client/ui.txt": b""}),
+        )
+        for label, package in stop_cases:
+            with self.subTest(label=label):
+                world = example_world()
+                world.publish(102, data, "mods/orchard/", package=package)
+                result, _, report = world.scan()
+                self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+                self.assertIn("older releases", str(found(report, 102, "orchard")))
+        # A regular top-level file named Client is still rejected as packaging, without stopping fallback.
+        world = example_world()
+        world.publish(102, data, "mods/orchard/", package={"mod.json": raw, "Main.cs": b"", "Client": b"notes"})
+        result, _, report = world.scan()
+        self.assertEqual(listed(result), [(101, "orchard", "1.0.0"), (102, "orchard", "1.0.0"), (102, "winter", "1.0.0")])
+        self.assertNotIn("older releases", str(found(report, 102, "orchard")))
+
     def test_unchanged_releases_are_not_downloaded_again(self):
         world = example_world()
         catalogue, state, _ = world.scan()
