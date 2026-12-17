@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedUtc": "2026-12-17T01:26:00Z",
+  "generatedUtc": "2026-12-17T05:58:04Z",
   "mods": [
     {
       "repository": "marshmellion/EXile-Mods-Repository",
@@ -27,7 +27,7 @@
       "sha256": "8ce5608efb7dbb6b6b764817a025e14a4584d07b4cafe5c024b26995c06c538e",
       "publishedUtc": "2026-12-14T06:14:41Z",
       "zipBytes": 7355,
-      "downloadCount": 60,
+      "downloadCount": 70,
       "notes": "Classic Harvest Crafts 2.0.0: Restores classic pre-3.12 Harvest crafting bench options (Augment, Remove, Remove/Add, Remove Non-X/Add X, Keep Prefixes/Suffixes, Lucky Rerolls, Fracture, and more) via /hc commands at the Horticrafting Station. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `harvestcrafts-2.0.0.zip` into `Mods/Binaries/harvestcrafts/` of your LocalExile."
     },
     {
@@ -55,7 +55,7 @@
       "sha256": "ffa2d861002dc5285a011b56d675b268c57da6da9d3be32bcd4d4e17d92bebad",
       "publishedUtc": "2026-12-14T06:14:38Z",
       "zipBytes": 5768,
-      "downloadCount": 60,
+      "downloadCount": 66,
       "notes": "Minions Rebuffed 2.0.0: Restores pre-3.19 Spectre levels and Minion damage/life scaling, pre-3.15 Minion Damage Support, lets minion kills count as yours, and lets you raise any monster corpse (including uniques and bosses) with /spectre. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `minionsrebuffed-2.0.0.zip` into `Mods/Binaries/minionsrebuffed/` of your LocalExile."
     },
     {
@@ -83,7 +83,7 @@
       "sha256": "782afc22244a375c456c6b2a7773d91e22d3e26ce6005193474b7bc32429a065",
       "publishedUtc": "2026-12-14T06:14:34Z",
       "zipBytes": 12668,
-      "downloadCount": 37,
+      "downloadCount": 39,
       "notes": "Namesmith 2.0.0: Gives rare drops and rare monsters rich thematic generated names (customizable in names.json) and lets you custom-name any item on your cursor with /rename. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `namesmith-2.0.0.zip` into `Mods/Binaries/namesmith/` of your LocalExile."
     },
     {
@@ -111,7 +111,7 @@
       "sha256": "1c00f15dc9f21c35dcfe26e3a2a2d2d77894e4c203397f734bb69ccbbc724fae",
       "publishedUtc": "2026-12-14T06:16:46Z",
       "zipBytes": 43641,
-      "downloadCount": 48,
+      "downloadCount": 53,
       "notes": "State Control 3.0.0: Chat commands under /scon for testing and practice: named character, account-set, and stash saves (/scon save_character, load_character, saveall_characters, loadall_characters, save_stash, load_stash, undo_stash, list, delete), set level (/scon level), unlock Pantheon (/scon pantheon), rename characters (/scon rename_character), manage stash tabs (/scon clear_stash, fill_stash, add_tab, remove_tab, organise_stash), and create level 100 characters of every ascendancy (/scon make_characters). Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `statecontrol-3.0.0.zip` into `Mods/Binaries/statecontrol/` of your LocalExile.\n\nBuilt against LocalExile `v0.8.0-beta-43-gca5dbf2f3` ([ca5dbf2f](https://github.com/LocalExile/LocalExile/commit/ca5dbf2f3a1f4c2aadf9c87e57073ba3f914ffe7)): it works with that version and later ones until what it uses changes."
     },
     {
@@ -137,7 +137,7 @@
       "sha256": "6512ecca20c35db48527409685297203699ad08d9af269d28d73320bae9e2d7b",
       "publishedUtc": "2026-12-16T20:13:13Z",
       "zipBytes": 1744,
-      "downloadCount": 1
+      "downloadCount": 8
     }
   ],
   "leceV1": [
@@ -167,7 +167,7 @@
       "sha256": "b6d23adedc78755e6ab17fd902d7918e6c99b4f1b47bb3c20ea495773829262f",
       "publishedUtc": "2026-12-14T06:14:19Z",
       "zipBytes": 52279,
-      "downloadCount": 74,
+      "downloadCount": 82,
       "notes": "Atlas Tree Expansion 2.0.0: Expandable radial Atlas Passive Tree window (shared Atlas Passive Points per preset) with a full Crucible Forge branch, Exciting Crucible Keystone, and public branch API. Includes optional LECE native UI and /atlasexp commands. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `atlasexpansion-2.0.0.zip` into `Mods/Binaries/atlasexpansion/` of your LocalExile.",
       "nativeClient": {
         "required": false,
@@ -206,7 +206,7 @@
       "sha256": "b4462d56ca61cbb8a604d4ae78b2fe0f82ff2f6c71b35874d68be8af27c44649",
       "publishedUtc": "2026-12-14T06:14:39Z",
       "zipBytes": 98229,
-      "downloadCount": 39,
+      "downloadCount": 42,
       "notes": "Body Auras 2.0.0: Wear any of the game's 245 weapon effects as a full-body Character Effect aura, and dress your Spectres, Minions, Pets, Totems, Traps, and Mines with Body Auras or Character Effects via settings or /aura. Works on official LocalExile main (0.8.0-beta+) with LECE.\n\nInstall it with Waypoint's Browse panel, or extract `bodyauras-2.0.0.zip` into `Mods/Binaries/bodyauras/` of your LocalExile.",
       "nativeClient": {
         "required": false,
@@ -245,7 +245,7 @@
       "sha256": "bf4b84850e96290eeeba94cd99f3f0213b518fb32d1d602f3d3bb8dbb1085ead",
       "publishedUtc": "2026-12-14T06:14:21Z",
       "zipBytes": 614678,
-      "downloadCount": 63,
+      "downloadCount": 67,
       "notes": "Cosmetic Drops 2.0.0: Turns microtransactions and hideouts into target-farmable drops (Sealed Cosmetics & Cosmetic Caches) across bosses, league content, and map tilesets with configurable copy counts and /cosmetics tracking. Works on official LocalExile main (0.8.0-beta+) with LECE.\n\nInstall it with Waypoint's Browse panel, or extract `cosmeticdrops-2.0.0.zip` into `Mods/Binaries/cosmeticdrops/` of your LocalExile.",
       "nativeClient": {
         "required": false,
@@ -283,7 +283,7 @@
       "sha256": "3e31379de879a051f67a84d18f3c0dbc39bd3fe6a6f5a54c821625e7fd87d1ca",
       "publishedUtc": "2026-12-15T03:51:11Z",
       "zipBytes": 52404,
-      "downloadCount": 27,
+      "downloadCount": 30,
       "notes": "Dynamic Weather & Time 2.0.1: Adds configurable per-area chances for time-of-day lighting, global .env weather, and world-space .ao particle weather layers with indoor/outdoor, biome, and hot/cold vibe coherence plus an in-game LECE preset studio GUI. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `dynamicweather-2.0.1.zip` into `Mods/Binaries/dynamicweather/` of your LocalExile.",
       "nativeClient": {
         "required": false,
@@ -306,7 +306,7 @@
       "name": "Exciting Items",
       "author": "marshmellion",
       "description": "Makes drops and endgame crafting exciting again with unique-style implicits, Empowered affixes, 850+ Custom Implicits, 27+ crafting orbs, Twisted Replicas, Symbiotic pairs, Volatile rares, Legacy items, Ascendant jewels, Idols, and Mirage boss drops.",
-      "version": "2.1.3",
+      "version": "2.1.4",
       "kind": "feature",
       "type": "script",
       "settings": true,
@@ -317,13 +317,13 @@
       "compatibleClientVersions": [
         "0.8.0-beta"
       ],
-      "releaseId": 485676071,
-      "assetId": 893288286,
-      "sha256": "f1e245798326376c89935a2561e115325e65210f152a4e16cfa4f697264dcf9f",
-      "publishedUtc": "2026-12-17T01:02:17Z",
-      "zipBytes": 2429906,
+      "releaseId": 485878514,
+      "assetId": 894160333,
+      "sha256": "a67820e98e7294c4297fe88aa738bd4fd09d0780c5f0b485a002857043476c4c",
+      "publishedUtc": "2026-12-17T05:24:08Z",
+      "zipBytes": 2619561,
       "downloadCount": 3,
-      "notes": "Exciting Items 2.1.3: Makes drops and endgame crafting exciting again with unique-style implicits, Empowered affixes, 850+ Custom Implicits, 27+ crafting orbs, Twisted Replicas, Symbiotic pairs, Volatile rares, Legacy items, Ascendant jewels, Idols, and Mirage boss drops.\n\nInstall it with Waypoint's Browse panel, or extract `excitingitems-2.1.3.zip` into `Mods/Binaries/excitingitems/` of your LocalExile.\n\n## Changelog\n\n- Hardened LECE runtime overlay registration (`LeceOverlays.cs`): require valid `content-row-map.json` entries instead of fabricating synthetic rows or `FallbackHash16` values (preserving graceful fallback when LECE is disabled/unmerged), and automatically re-sync overlays when `content-row-map.json` changes on disk to prevent Radiant Orb / Exciting Marker client crashes.",
+      "notes": "Exciting Items 2.1.4: Makes drops and endgame crafting exciting again with unique-style implicits, Empowered affixes, 850+ Custom Implicits, 27+ crafting orbs, Twisted Replicas, Symbiotic pairs, Volatile rares, Legacy items, Ascendant jewels, Idols, and Mirage boss drops.\n\nInstall it with Waypoint's Browse panel, or extract `excitingitems-2.1.4.zip` into `Mods/Binaries/excitingitems/` of your LocalExile.\n\n## Changelog\n\n- Added underflow and overflow protection (`StatBounds.cs`) across all modifier-value scaling paths (Empowered affixes, Reflecting Mist, Eldritch Overclock, Orb of Usurpation, Orb of the Twin-Soul, Vial of Symbiosis, Cartographer's Pendulum, Custom Implicits, and Twisted Replicas): prevents flask charge cost underflow (`429466` / infinite flask uses), negative local defences (`4294967...`), sub-zero added weapon damage, >100% cost/requirement/damage-taken reductions, and `int32` scaling overflows while preserving stock ranges and seed/index stats.\n- Added automatic login/inventory repair for existing out-of-bounds items in inventory, flask slots, jewels, and equipped gear.",
       "nativeClient": {
         "required": false,
         "sdkVersionRange": ">=1.6.0 <2.0.0",
@@ -361,7 +361,7 @@
       "sha256": "49990350f9720ecb729f866750d341f710f11dd83082de3fa3fbd12e034f3427",
       "publishedUtc": "2026-12-14T06:16:45Z",
       "zipBytes": 67990,
-      "downloadCount": 79,
+      "downloadCount": 93,
       "notes": "Expanded Currencies 2.0.0: Dynamic, mod-extensible virtual currency stash for Ducats, Scouting Reports, Runes, Omens, Tattoos, Recombinators, Reflecting Mists, Scrying Orbs, Reliquary Keys, and custom mod orbs. Includes LECE native stash panel and /ec chat fallback. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `expandedcurrencies-2.0.0.zip` into `Mods/Binaries/expandedcurrencies/` of your LocalExile.\n\nBuilt against LocalExile `v0.8.0-beta-43-gca5dbf2f3` ([ca5dbf2f](https://github.com/LocalExile/LocalExile/commit/ca5dbf2f3a1f4c2aadf9c87e57073ba3f914ffe7)): it works with that version and later ones until what it uses changes.",
       "nativeClient": {
         "required": false,
@@ -384,7 +384,7 @@
       "name": "Quality of Life",
       "author": "marshmellion",
       "description": "All-in-one Quality of Life suite for mapping, looting, stash organisation, mass identifying, currency price popups, and 65,000 stack sizes, with optional native LECE in-game panels.",
-      "version": "2.0.4",
+      "version": "2.0.5",
       "kind": "feature",
       "type": "script",
       "settings": true,
@@ -395,13 +395,13 @@
       "compatibleClientVersions": [
         "0.8.0-beta"
       ],
-      "releaseId": 485676041,
-      "assetId": 893288169,
-      "sha256": "1349776958c80b3394bb5a52c69c8a46530cd35371c08527d87b6c1b0b93724b",
-      "publishedUtc": "2026-12-17T01:02:15Z",
-      "zipBytes": 84156,
-      "downloadCount": 3,
-      "notes": "Quality of Life 2.0.4: All-in-one Quality of Life suite for mapping, looting, stash organisation, mass identifying, currency price popups, and 65,000 stack sizes, with optional native LECE in-game panels.\n\nInstall it with Waypoint's Browse panel, or extract `qol-2.0.4.zip` into `Mods/Binaries/qol/` of your LocalExile.\n\n## Changelog\n\n- Fixed Heist contraband currency and items being auto-stashed, auto-picked up, or swept by Deposit All / Auto-Remove Hidden (`QolLoot.cs`, `QolStash.cs`), so contraband items remain intact in inventory until escaped.",
+      "releaseId": 485728158,
+      "assetId": 893523381,
+      "sha256": "90bb6fc21a5a4bfaa5465d3b17d79d77e8b8b567d66d8e1e3d7bae1847e11bea",
+      "publishedUtc": "2026-12-17T02:09:30Z",
+      "zipBytes": 270865,
+      "downloadCount": 14,
+      "notes": "Quality of Life 2.0.5: All-in-one Quality of Life suite for mapping, looting, stash organisation, mass identifying, currency price popups, and 65,000 stack sizes, with optional native LECE in-game panels.\n\nInstall it with Waypoint's Browse panel, or extract `qol-2.0.5.zip` into `Mods/Binaries/qol/` of your LocalExile.\n\n## Changelog\n\n- Added stack merging to the Loot vacuum button (`BringLoot`, configurable via `loot.mergeStacks`, on by default): separate stacks of compatible currencies, scrolls, fragments, cards, shards, and gold merge into combined stacks at your feet.\n- Added the shared neon bunny / golden door Waypoint mod icon (`icon.png`).",
       "nativeClient": {
         "required": false,
         "sdkVersionRange": ">=1.6.0 <2.0.0",
@@ -439,7 +439,7 @@
       "sha256": "795f61c1564e336777ff258b534fede6881a9304268f59d19d7ccf65569ba94c",
       "publishedUtc": "2026-12-16T09:07:42Z",
       "zipBytes": 1317421,
-      "downloadCount": 39,
+      "downloadCount": 55,
       "notes": "LootSloots Wonderous Community Unique Antiques Emporium 1.0.4: Adds 33 original endgame chase uniques with custom PoE-style 2D art, authentic custom blue explicit modifiers, full Exciting Items compatibility (Exciting implicits, Empowered mods, Radiant Orbs, Twisted Replicas), LECE native UI Ouroboros Wheel passive picker, and spectral weapon companions.\n\nInstall it with Waypoint's Browse panel, or extract `uniqueemporium-1.0.4.zip` into `Mods/Binaries/uniqueemporium/` of your LocalExile.",
       "nativeClient": {
         "required": false,
