@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedUtc": "2026-12-22T01:28:19Z",
+  "generatedUtc": "2026-12-22T08:57:01Z",
   "mods": [
     {
       "repository": "marshmellion/EXile-Mods-Repository",
@@ -27,7 +27,7 @@
       "sha256": "8ce5608efb7dbb6b6b764817a025e14a4584d07b4cafe5c024b26995c06c538e",
       "publishedUtc": "2026-12-14T06:14:41Z",
       "zipBytes": 7355,
-      "downloadCount": 154,
+      "downloadCount": 155,
       "notes": "Classic Harvest Crafts 2.0.0: Restores classic pre-3.12 Harvest crafting bench options (Augment, Remove, Remove/Add, Remove Non-X/Add X, Keep Prefixes/Suffixes, Lucky Rerolls, Fracture, and more) via /hc commands at the Horticrafting Station. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `harvestcrafts-2.0.0.zip` into `Mods/Binaries/harvestcrafts/` of your LocalExile."
     },
     {
@@ -55,7 +55,7 @@
       "sha256": "ffa2d861002dc5285a011b56d675b268c57da6da9d3be32bcd4d4e17d92bebad",
       "publishedUtc": "2026-12-14T06:14:38Z",
       "zipBytes": 5768,
-      "downloadCount": 125,
+      "downloadCount": 129,
       "notes": "Minions Rebuffed 2.0.0: Restores pre-3.19 Spectre levels and Minion damage/life scaling, pre-3.15 Minion Damage Support, lets minion kills count as yours, and lets you raise any monster corpse (including uniques and bosses) with /spectre. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `minionsrebuffed-2.0.0.zip` into `Mods/Binaries/minionsrebuffed/` of your LocalExile."
     },
     {
@@ -83,7 +83,7 @@
       "sha256": "782afc22244a375c456c6b2a7773d91e22d3e26ce6005193474b7bc32429a065",
       "publishedUtc": "2026-12-14T06:14:34Z",
       "zipBytes": 12668,
-      "downloadCount": 63,
+      "downloadCount": 64,
       "notes": "Namesmith 2.0.0: Gives rare drops and rare monsters rich thematic generated names (customizable in names.json) and lets you custom-name any item on your cursor with /rename. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `namesmith-2.0.0.zip` into `Mods/Binaries/namesmith/` of your LocalExile."
     },
     {
@@ -111,7 +111,7 @@
       "sha256": "1c00f15dc9f21c35dcfe26e3a2a2d2d77894e4c203397f734bb69ccbbc724fae",
       "publishedUtc": "2026-12-14T06:16:46Z",
       "zipBytes": 43641,
-      "downloadCount": 107,
+      "downloadCount": 108,
       "notes": "State Control 3.0.0: Chat commands under /scon for testing and practice: named character, account-set, and stash saves (/scon save_character, load_character, saveall_characters, loadall_characters, save_stash, load_stash, undo_stash, list, delete), set level (/scon level), unlock Pantheon (/scon pantheon), rename characters (/scon rename_character), manage stash tabs (/scon clear_stash, fill_stash, add_tab, remove_tab, organise_stash), and create level 100 characters of every ascendancy (/scon make_characters). Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `statecontrol-3.0.0.zip` into `Mods/Binaries/statecontrol/` of your LocalExile.\n\nBuilt against LocalExile `v0.8.0-beta-43-gca5dbf2f3` ([ca5dbf2f](https://github.com/LocalExile/LocalExile/commit/ca5dbf2f3a1f4c2aadf9c87e57073ba3f914ffe7)): it works with that version and later ones until what it uses changes."
     },
     {
@@ -138,7 +138,7 @@
       "sha256": "7c247c05f45be513c7a2e19ff2852a1be8523c4b1c8dc8aafb9b8aabcff33977",
       "publishedUtc": "2026-12-18T14:46:54Z",
       "zipBytes": 5192,
-      "downloadCount": 56,
+      "downloadCount": 60,
       "notes": "Random no longer needs a chance: every drop gets a random amount. Gold set to Random now changes every gold drop.\nChests, strongboxes and league rewards are now covered, not only monster drops.\nA stack is never made smaller than the game rolled it (gold excepted).\nNew Azurite group for Delve (off by default).\nFixed a crash in the drop hook when a gold amount was above 65535.\nIf you used Fixed amount in 1.1.0, set its chance again (it has its own field now)."
     },
     {
@@ -150,7 +150,7 @@
       "name": "Balance Studio",
       "author": "SomaZevyLL",
       "description": "Live balance editor and read-only guest portal for gems, loot, crafting, progression, restored content and league statistics. RU / EN.",
-      "version": "1.3.2",
+      "version": "1.3.3",
       "kind": "script",
       "type": "script",
       "settings": true,
@@ -162,13 +162,13 @@
       "compatibleClientVersions": [
         "0.9.1-beta"
       ],
-      "releaseId": 491646513,
-      "assetId": 917249713,
-      "sha256": "ed726f9d476ae211b3b3f074063efc0cf6f65ae97a8cb03d219b8dccbd4e112a",
-      "publishedUtc": "2026-12-21T18:19:48Z",
-      "zipBytes": 1425184,
-      "downloadCount": 33,
-      "notes": "## Fast Campaign restricted to Acts 1–10 combat areas\n\nSpeed and XP bonuses now apply only in the 145 combat areas of Acts 1–10. The whitelist was verified against `WorldAreas`. It excludes towns, personal and guild hideouts, the epilogue, maps, the Labyrinth, Delve, Heist, the Menagerie, Kingsmarch, Sanctum, and Vaal side areas.\n\nZone transitions invalidate each player's stat cache. Updated Russian and English UI hints explain the limits, and `/bs_fast` reports whether bonuses apply in the current zone.\n\n## Requirements\n\nUse a recent LocalExile build from `main` (commit `36df93568` or later). Tested on `v0.9.1-beta-1142` (`36df93568`). Older tagged `v0.9.1-beta` builds lack the required `SourceRevisionClock` and `DropRoll.Context` APIs.\n\n## Waypoint / Archives\n\nThe flat ZIP layout is preserved. All 146 `.cs` files are at the archive root alongside `mod.json`.\n\n## SHA-256\n\n```text\ned726f9d476ae211b3b3f074063efc0cf6f65ae97a8cb03d219b8dccbd4e112a  balance-studio-1.3.2.zip\n```"
+      "releaseId": 492409956,
+      "assetId": 920202408,
+      "sha256": "d0ef87ff6699d8c35cbf0869a5ce0b32fb0b17960c63d95f2104313bb41d0dec",
+      "publishedUtc": "2026-12-22T07:25:32Z",
+      "zipBytes": 1424306,
+      "downloadCount": 2,
+      "notes": "# Balance Studio v1.3.3\n\n## English\n\nUse LocalExile Source, main (`36df93568+`) in Waypoint. Release `0.9.1-beta` lacks `SourceRevisionClock` and `DropRoll.Context`.\n\n- Recommended installation via **Mods → Browse → Balance Studio**. Waypoint uses `balance-studio-1.3.3.zip`.\n- Manual installation uses only `balance-studio-1.3.3-manual.zip`. Extract into an empty `Mods/Binaries/balance-studio/` directory with `mod.json` at the top and scripts in `Server/`. Never combine archives.\n- Stop server → Leagues → Refresh → enable Balance Studio in your league → Save → Start server. Open http://localhost:7075/.\n\n### Changes\n\n- **Map eligibility (`IsMapArea`)**: Fixed Atlas key map checks (including **Crystal Ore** / `MapWorldsCrystalOre` T16) by reading `WorldAreas.IsMapArea` instead of relying on incomplete `MapDevice.Check` layouts. League map modifiers continue to exclude unique maps, boss arenas (e.g., `Seething Chyme`, Shaper Guardians), and Elder/Citadel/Elderslayers/Atziri-occupied maps.\n- **Conditional `+N` encounter bonuses**: Extra encounter counts (`Strongboxes`, `Shrines`, `Rogue Exiles`, `Tormented Spirits`, `Essence Monoliths`, `Unstable Breaches`, `Harbingers`, `Abysses`, `Kalguuran Ore Deposits`) now apply only on confirmed encounters — from flat/explicit sources or guaranteed (`>= 100%` chance / forced) encounter modifiers evaluated via the generator's own `CoreLeagues` rules before later random rolls.\n  - Later random rolls cannot trigger `+N` bonuses.\n  - `Dimensional Foothold` preserves Hive Breach encounters (no unstable breach bonus injected).\n  - `Abyss` uses the core's nonlinear scaling (2 per point).\n  - Fixed Essence monolith stat mapping to `MapExtraMonoliths` and updated Rare Strongbox chance description.\n- **UI & Patch Notes**: Updated League Mechanics RU/EN subtitles, parameter descriptions, and patch notes labels for `+N` count modifiers.\n- **Global scope**: Global server settings and Settlers callbacks remain global. Passive, Atlas, and Breach tooltips are client-side; see http://localhost:7076/ for server-side changes.\n\n### Checksums (SHA-256)\n\n- `balance-studio-1.3.3.zip`: `d0ef87ff6699d8c35cbf0869a5ce0b32fb0b17960c63d95f2104313bb41d0dec`\n- `balance-studio-1.3.3-manual.zip`: `8772a5e2dbf63821b70695fa347ae3b1e22df20e0190b85779e02ea9405e20f0`\n\n## Русский\n\nВ Waypoint выберите LocalExile Source, main (`36df93568+`). В Release `0.9.1-beta` нет `SourceRevisionClock` и `DropRoll.Context`.\n\n- Рекомендуется установка через **Mods → Browse → Balance Studio**. Waypoint использует `balance-studio-1.3.3.zip`.\n- Для ручной установки распакуйте только `balance-studio-1.3.3-manual.zip` в пустую `Mods/Binaries/balance-studio/`. В корне должен быть `mod.json`, в `Server/` — скрипты. Не смешивайте архивы.\n- Остановите сервер → Leagues → Refresh → включите Balance Studio в своей лиге → Save → Start server. Откройте http://localhost:7075/.\n\n### Изменения\n\n- **Фильтр карт (`IsMapArea`)**: Исправлена проверка карт, открытых ключом Атласа (включая **Crystal Ore** / `MapWorldsCrystalOre` T16) — флаг читается из `WorldAreas.IsMapArea`, а не из неполного макета `MapDevice.Check`. Свойства карт по-прежнему исключают уникальные карты, босс-арены (включая `Seething Chyme` и Хранителей) и карты с Древним, Цитаделью, Завоевателями или Атзири.\n- **Условные `+N` бонусы встреч**: Дополнительные счётчики (`ларцы`, `алтари`, `мятежные изгнанники`, `мучимые духи`, `монолиты Сущностей`, `нестабильные Разломы`, `Предвестники`, `Бездны`, `жилы руды Калгуура`) добавляются только к подтверждённым встречам — от плоских/явных источников или при гарантированном (`>= 100%` шансе / принудительном) спавне, рассчитанном по правилам `CoreLeagues` генератора до поздних случайных бросков.\n  - Поздний случайный бросок бонус не активирует.\n  - `Dimensional Foothold` сохраняет встречи Улья Разлома без добавления нестабильных Разломов.\n  - У Бездны нелинейный расчёт ядра (2 за единицу).\n  - Исправлено сопоставление стата монолитов Сущностей (`MapExtraMonoliths`) и описание шанса редких ларцов.\n- **Интерфейс и патчноут**: Обновлены RU/EN подзаголовок, оп"
     },
     {
       "repository": "wuxiangjinxing/PersonalModsForLocalExile",
@@ -196,7 +196,7 @@
       "sha256": "ea68c9d63f7ab119b0d45a48492cccdfc3365383b1cfdd6c6f3a3d117e31abe3",
       "publishedUtc": "2026-12-20T17:47:43Z",
       "zipBytes": 1121,
-      "downloadCount": 21,
+      "downloadCount": 23,
       "notes": "Domination 2.0.0 for LocalExile 0.9.1-beta (server-side script mod).\n\nScion only: Dominating Blow / Absolution (including alternate and Vaal versions) raises a marked enemy that dies as a permanent minion of its own monster type, keeping its modifiers, name modifiers and rarity. Single champion slot, keeps the enemy's level, reforms 15 seconds after being killed.\n\nNote: this mod needs the core hooks in `mods/domination/core-hooks.patch` from the repository; see the mod README."
     },
     {
@@ -225,7 +225,7 @@
       "sha256": "b74ef39a02b9d54f52a3dbe74e06ea187be1c368d9704d993eeca97ec8711330",
       "publishedUtc": "2026-12-20T17:47:37Z",
       "zipBytes": 7413,
-      "downloadCount": 16,
+      "downloadCount": 20,
       "notes": "Mercenary: Tuning 1.4.0 for LocalExile 0.9.1-beta.\n\n- Removes the Luminary Noble Blood damage penalty on your permanent mercenary.\n- Mirrors reserve permanent mercenaries from your roster as shadow mercenaries that follow and fight with you (same class, build, level, name, skills and equipped gear)."
     },
     {
@@ -251,7 +251,7 @@
       "sha256": "5db01d92c64c8690620fa7cc41311a8639d02867047ed14a6abb0987daf876c6",
       "publishedUtc": "2026-12-20T17:47:40Z",
       "zipBytes": 3302,
-      "downloadCount": 23,
+      "downloadCount": 26,
       "notes": "Quest Gems: All Classes 1.1.0 for LocalExile 0.9.1-beta.\n\nLets every class choose any skill gem a quest offers to any class, deduplicated and sorted by gem colour (red, green, blue, white)."
     },
     {
@@ -279,7 +279,7 @@
       "sha256": "90988cabb329bb5423be9d1585a2a7a49cd8112ce10f54ac9a1be72171f925ab",
       "publishedUtc": "2026-12-21T12:34:04Z",
       "zipBytes": 148894,
-      "downloadCount": 15,
+      "downloadCount": 21,
       "notes": "Adds a mod icon (icon.png, 256x256).\n\n5 difficulty presets — Easy, Normal, Hard, Brutal, Insane — and a custom one that scale every hostile monster's health and damage.\n\nCommands: /difficulty, /set difficulty <name>, /set custom difficulty health <x> damage <y>."
     }
   ],
@@ -310,7 +310,7 @@
       "sha256": "b6d23adedc78755e6ab17fd902d7918e6c99b4f1b47bb3c20ea495773829262f",
       "publishedUtc": "2026-12-14T06:14:19Z",
       "zipBytes": 52279,
-      "downloadCount": 189,
+      "downloadCount": 194,
       "notes": "Atlas Tree Expansion 2.0.0: Expandable radial Atlas Passive Tree window (shared Atlas Passive Points per preset) with a full Crucible Forge branch, Exciting Crucible Keystone, and public branch API. Includes optional LECE native UI and /atlasexp commands. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `atlasexpansion-2.0.0.zip` into `Mods/Binaries/atlasexpansion/` of your LocalExile.",
       "nativeClient": {
         "required": false,
@@ -388,7 +388,7 @@
       "sha256": "bf4b84850e96290eeeba94cd99f3f0213b518fb32d1d602f3d3bb8dbb1085ead",
       "publishedUtc": "2026-12-14T06:14:21Z",
       "zipBytes": 614678,
-      "downloadCount": 115,
+      "downloadCount": 117,
       "notes": "Cosmetic Drops 2.0.0: Turns microtransactions and hideouts into target-farmable drops (Sealed Cosmetics & Cosmetic Caches) across bosses, league content, and map tilesets with configurable copy counts and /cosmetics tracking. Works on official LocalExile main (0.8.0-beta+) with LECE.\n\nInstall it with Waypoint's Browse panel, or extract `cosmeticdrops-2.0.0.zip` into `Mods/Binaries/cosmeticdrops/` of your LocalExile.",
       "nativeClient": {
         "required": false,
@@ -426,7 +426,7 @@
       "sha256": "3e31379de879a051f67a84d18f3c0dbc39bd3fe6a6f5a54c821625e7fd87d1ca",
       "publishedUtc": "2026-12-15T03:51:11Z",
       "zipBytes": 52404,
-      "downloadCount": 66,
+      "downloadCount": 67,
       "notes": "Dynamic Weather & Time 2.0.1: Adds configurable per-area chances for time-of-day lighting, global .env weather, and world-space .ao particle weather layers with indoor/outdoor, biome, and hot/cold vibe coherence plus an in-game LECE preset studio GUI. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `dynamicweather-2.0.1.zip` into `Mods/Binaries/dynamicweather/` of your LocalExile.",
       "nativeClient": {
         "required": false,
@@ -465,7 +465,7 @@
       "sha256": "a67820e98e7294c4297fe88aa738bd4fd09d0780c5f0b485a002857043476c4c",
       "publishedUtc": "2026-12-17T05:24:08Z",
       "zipBytes": 2619561,
-      "downloadCount": 223,
+      "downloadCount": 230,
       "notes": "Exciting Items 2.1.4: Makes drops and endgame crafting exciting again with unique-style implicits, Empowered affixes, 850+ Custom Implicits, 27+ crafting orbs, Twisted Replicas, Symbiotic pairs, Volatile rares, Legacy items, Ascendant jewels, Idols, and Mirage boss drops.\n\nInstall it with Waypoint's Browse panel, or extract `excitingitems-2.1.4.zip` into `Mods/Binaries/excitingitems/` of your LocalExile.\n\n## Changelog\n\n- Added underflow and overflow protection (`StatBounds.cs`) across all modifier-value scaling paths (Empowered affixes, Reflecting Mist, Eldritch Overclock, Orb of Usurpation, Orb of the Twin-Soul, Vial of Symbiosis, Cartographer's Pendulum, Custom Implicits, and Twisted Replicas): prevents flask charge cost underflow (`429466` / infinite flask uses), negative local defences (`4294967...`), sub-zero added weapon damage, >100% cost/requirement/damage-taken reductions, and `int32` scaling overflows while preserving stock ranges and seed/index stats.\n- Added automatic login/inventory repair for existing out-of-bounds items in inventory, flask slots, jewels, and equipped gear.",
       "nativeClient": {
         "required": false,
@@ -504,7 +504,7 @@
       "sha256": "49990350f9720ecb729f866750d341f710f11dd83082de3fa3fbd12e034f3427",
       "publishedUtc": "2026-12-14T06:16:45Z",
       "zipBytes": 67990,
-      "downloadCount": 196,
+      "downloadCount": 200,
       "notes": "Expanded Currencies 2.0.0: Dynamic, mod-extensible virtual currency stash for Ducats, Scouting Reports, Runes, Omens, Tattoos, Recombinators, Reflecting Mists, Scrying Orbs, Reliquary Keys, and custom mod orbs. Includes LECE native stash panel and /ec chat fallback. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `expandedcurrencies-2.0.0.zip` into `Mods/Binaries/expandedcurrencies/` of your LocalExile.\n\nBuilt against LocalExile `v0.8.0-beta-43-gca5dbf2f3` ([ca5dbf2f](https://github.com/LocalExile/LocalExile/commit/ca5dbf2f3a1f4c2aadf9c87e57073ba3f914ffe7)): it works with that version and later ones until what it uses changes.",
       "nativeClient": {
         "required": false,
@@ -543,7 +543,7 @@
       "sha256": "90bb6fc21a5a4bfaa5465d3b17d79d77e8b8b567d66d8e1e3d7bae1847e11bea",
       "publishedUtc": "2026-12-17T02:09:30Z",
       "zipBytes": 270865,
-      "downloadCount": 164,
+      "downloadCount": 167,
       "notes": "Quality of Life 2.0.5: All-in-one Quality of Life suite for mapping, looting, stash organisation, mass identifying, currency price popups, and 65,000 stack sizes, with optional native LECE in-game panels.\n\nInstall it with Waypoint's Browse panel, or extract `qol-2.0.5.zip` into `Mods/Binaries/qol/` of your LocalExile.\n\n## Changelog\n\n- Added stack merging to the Loot vacuum button (`BringLoot`, configurable via `loot.mergeStacks`, on by default): separate stacks of compatible currencies, scrolls, fragments, cards, shards, and gold merge into combined stacks at your feet.\n- Added the shared neon bunny / golden door Waypoint mod icon (`icon.png`).",
       "nativeClient": {
         "required": false,
@@ -582,7 +582,7 @@
       "sha256": "795f61c1564e336777ff258b534fede6881a9304268f59d19d7ccf65569ba94c",
       "publishedUtc": "2026-12-16T09:07:42Z",
       "zipBytes": 1317421,
-      "downloadCount": 158,
+      "downloadCount": 165,
       "notes": "LootSloots Wonderous Community Unique Antiques Emporium 1.0.4: Adds 33 original endgame chase uniques with custom PoE-style 2D art, authentic custom blue explicit modifiers, full Exciting Items compatibility (Exciting implicits, Empowered mods, Radiant Orbs, Twisted Replicas), LECE native UI Ouroboros Wheel passive picker, and spectral weapon companions.\n\nInstall it with Waypoint's Browse panel, or extract `uniqueemporium-1.0.4.zip` into `Mods/Binaries/uniqueemporium/` of your LocalExile.",
       "nativeClient": {
         "required": false,
@@ -628,7 +628,7 @@
       "sha256": "b608a48ce3ad426a979ef9e645b4df78f476b86324087e4d403fc5f67fe61077",
       "publishedUtc": "2026-12-20T14:56:56Z",
       "zipBytes": 5894074,
-      "downloadCount": 98,
+      "downloadCount": 106,
       "notes": "A small release: the MapHack moved out of LE.trade into its own mod.\n\n### Changed\n- **The MapHack (F9) is no longer part of LE.trade.** It lives on, with more features, in the new **Filthy Cheater Mod**:\n  map icons, auto flasks and skills, life bars, a DPS meter and run info, all in one menu.\n  Install it in Waypoint: Mods -> Browse -> repository `github.com/Woofeddd/filthy-cheater-mod`.\n  LE.trade itself stays a trade mod: market, price check (Ctrl+D) and price menu (F8) are unchanged.\n\n### Not changed\n- No changes to prices, the market or the server since 0.4.10.\n\n**Back up your LocalExile folder before updating.** LE.trade still targets LocalExile 0.9.1-beta.\n\nInstall or update in Waypoint: Mods -> Browse -> repository `github.com/Woofeddd/LE-Trade`, or click Update if you have it.",
       "nativeClient": {
         "required": false,
@@ -638,6 +638,46 @@
           "3.29.3c"
         ],
         "assembly": "le-trade-bridge.Client.dll",
+        "replacesCount": 0,
+        "datPatchesCount": 0
+      }
+    },
+    {
+      "repository": "PonyWarrior/spectre-manager",
+      "repositoryId": 1484887090,
+      "ownerId": 22421356,
+      "layout": "collection",
+      "id": "spectremanager",
+      "name": "Spectre Manager",
+      "author": "PonyWarrior",
+      "description": "Remembers every spectre you raise, corpse-item spectres included, and lets you summon corpses with /spectres or manage your spectres from a window (Alt+L, needs LECE).",
+      "version": "0.1.6",
+      "kind": "feature",
+      "type": "project",
+      "settings": true,
+      "depends": [
+        "Game"
+      ],
+      "leagues": "all",
+      "compatibleClientVersions": [
+        "0.8.0-beta",
+        "0.9.0-beta",
+        "0.9.1-beta"
+      ],
+      "releaseId": 492459770,
+      "assetId": 920395196,
+      "sha256": "09e08661ab9ad88842ae1109f33cfd1dc0e52b8412606538c8d0ea1a837fabba",
+      "publishedUtc": "2026-12-22T08:12:59Z",
+      "zipBytes": 181945,
+      "downloadCount": 2,
+      "notes": "Spectre Manager 0.1.6: Remembers every spectre you raise, corpse-item spectres included, and lets you summon corpses with /spectres or manage your spectres from a window (Alt+L, needs LECE).\n\nInstall it with Waypoint's Browse panel, or extract `spectremanager-0.1.6.zip` into `Mods/Binaries/spectremanager/` of your LocalExile.\n\nBuilt against LocalExile `v0.9.1-beta` ([4069a1d2](https://github.com/LocalExile/LocalExile/commit/4069a1d2c9633117458759676ef5ed8f7b8a3d65)) and LECE SDK `1.6.11` (repackaged from the matching `LocalExile/LocalExile-Mods` `spectremanager-v0.1.6` release).",
+      "nativeClient": {
+        "required": false,
+        "sdkVersionRange": ">=1.6.11 <2.0.0",
+        "supportedBuilds": [
+          "3.29.3d"
+        ],
+        "assembly": "spectremanager.Client.dll",
         "replacesCount": 0,
         "datPatchesCount": 0
       }
@@ -667,7 +707,7 @@
       "sha256": "6dc1b564033c356bc738e83fb5564ad83237b88d195fd9f10ce623a5683e46ad",
       "publishedUtc": "2026-12-17T08:26:05Z",
       "zipBytes": 663298,
-      "downloadCount": 62,
+      "downloadCount": 63,
       "notes": "save, share and wear cosmetic outfits. needs localexile 0.8.0-beta; the cosmetics button needs lece 1.8.0+, chat commands (/outfit) work without it.",
       "nativeClient": {
         "required": false,
@@ -706,7 +746,7 @@
       "sha256": "8de593ce276ac16665da7c848cde257a9e54aaef9c5af2cda3ac4c52fe6732ea",
       "publishedUtc": "2026-12-20T16:05:01Z",
       "zipBytes": 84219,
-      "downloadCount": 23,
+      "downloadCount": 26,
       "notes": "Same mod as 1.4.0, with a clearer description of QOL Filter.\n\n**New in 1.4: QOL Campaign**\n\n- All paths are open without doing the quests.\n- Passive quest points: kill the last boss of an act and get the passive points of the quests you skipped.\n- Bonus points: get extra passive points for each act you finish (off by default).\n- Experience: monsters above your level give more experience instead of less.\n\n**QOL Flask** (it was called Auto Flask)\n\nAutomatically drinks your life and mana flasks, and your utility flasks in combat or on the move.\n\n**QOL Filter**\n\nThe concept is simple: if an item on the ground is identified, it means that, overall, it is superior to the piece you have equipped.\nBy default, every stat carries the same weight. You can adjust the value of each one to suit your build.\n\nType `/qolmod` in game to open the page. Every mod is off until you turn it on, and your settings are kept.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
       "nativeClient": {
         "required": false,
@@ -745,7 +785,7 @@
       "sha256": "9910bc18c2482c1ab3ded65b6490ea84d58f8e19986b0e9ceb013584a8285f2d",
       "publishedUtc": "2026-12-20T12:16:44Z",
       "zipBytes": 26723,
-      "downloadCount": 48,
+      "downloadCount": 53,
       "notes": "Floating damage numbers above the monsters you hit: your hits, damage over time and minion damage, coloured by damage type, with critical strikes marked. Works on LocalExile 0.9.1-beta; the client half needs LocalExile Client Extender 1.6.0 or later. See mods/damage-numbers/README.md for commands and settings.",
       "nativeClient": {
         "required": false,
@@ -784,7 +824,7 @@
       "sha256": "d9aea6cb8143aa65805ac260e2772f40542f14b7d39b046147df2a0830b132d6",
       "publishedUtc": "2026-12-20T14:55:45Z",
       "zipBytes": 70665,
-      "downloadCount": 50,
+      "downloadCount": 58,
       "notes": "More cheats on top of the MapHack, and one menu for all of it.\n\n### New\n- **Map icons** on the minimap and the large map: shrines, strongboxes, essences, Breach, Abyss, Ritual, Expedition, Legion, Blight, Harvest, Delirium, Ultimatum, Heist, Delve and more, also the hidden ones. Each kind can be switched on or off; size and names are adjustable.\n- **Auto Keys (F10, off by default):** life and mana flasks below a threshold, utility flasks when their effect is gone and an enemy is near, buff skills when the buff is missing, timed skills near rares and uniques, and an optional chicken (/exit below a life threshold). Not in town or hideout, not while typing.\n- **Combat & Info:** life bars over magic, rare or unique monsters, an elite list, a DPS meter (peak and area total) and run info (area time, kills, XP per hour).\n- **One menu:** open the LECE overlay (Insert) for the \"Filthy Cheater\" window with the tabs MapHack, Auto Keys and Combat & Info. Every feature can be switched off and tuned there or in the LECE mod menu.\n\n### Changed\n- **Trace lines are lighter:** paths are only recomputed when you moved or the targets changed, at most 6 targets by default (adjustable), and the MapHack tab shows the path time.\n\n### Not tested in the game yet\nAuto Keys, the DPS meter and the hidden icons have not been played yet. Please report what you run into, especially whether utility flask slots match and whether the chicken works.\n\nNeeds LECE. Install or update in Waypoint: Mods -> Browse -> repository `github.com/Woofeddd/filthy-cheater-mod`.",
       "nativeClient": {
         "required": false,
