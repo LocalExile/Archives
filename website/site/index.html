@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>LocalExile Archives</title>
+  <link rel="icon" href="candle.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header>
+    <a class="brand" href="#tab=parity"><img src="candle.svg" width="18" height="28" alt="">LocalExile Archives</a>
+    <nav aria-label="Primary">
+      <a href="#tab=parity" id="parity">Parity</a>
+      <a href="#tab=guide" id="guide">Guide</a>
+    </nav>
+    <strong class="example">Example data</strong>
+    <button type="button" id="theme">Switch theme</button>
+  </header>
+  <div class="workspace">
+    <nav id="areas" aria-label="Game areas" hidden></nav>
+    <div class="page">
+      <button type="button" id="back" hidden>← Back</button>
+      <main id="content" tabindex="-1">
+        <noscript>Enable JavaScript and reload to browse the example rules.</noscript>
+      </main>
+    </div>
+  </div>
+  <template id="reading-guide">
+    <h1>How to read Archives</h1>
+    <p>Parity means matching the way a game works. Archives breaks each system into rules
+      so you can see which behaviours match and how we know.</p>
+    <h2>Read the rule first</h2>
+    <p>Each rule describes the expected behaviour. Its status tells you how the implementation
+      compares. This preview uses a fictional harbour. Its rules, sources and tests are all examples.</p>
+    <h2>What counts as built?</h2>
+    <p>Both <strong>Built</strong> and <strong>Verified</strong> count toward the total.
+      Only a dated check earns the second label. A verified rule counts once.</p>
+    <div id="statuses"></div>
+    <p>Open a rule to see its source and any test evidence. Use <strong>Copy link</strong>
+      to save its address, or <strong>Back</strong> to return to your previous view.</p>
+  </template>
+</body>
+</html>

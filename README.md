@@ -3,6 +3,9 @@
 [Visit Archives](https://localexile.evrywiki.dev) for LocalExile implementation progress,
 historical timelines, guides, Item Inspector and Stat Explorer.
 
+To try the [website preview](website/README.md), run `python website/preview.py`
+from this folder. The preview runs locally with fictional rules and test results.
+
 This repository maintains the **community mod catalogue v1 for server and dual-side LECE mods**. It contains the
 [format](catalogue/README.md), [author guide](catalogue/AUTHORS.md),
 [schema](catalogue/catalogue.schema.json), [example snapshot](catalogue/examples/catalogue.json),
