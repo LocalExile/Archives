@@ -183,7 +183,7 @@ function timeline(view, data, params) {
   const base = {tab: 'timeline'};
   view.append(element('h1', 'Timeline'),
     element('p', 'Open a release to compare its rules with the previous version. Only ' + data.current + ' contributes to parity.'),
-    filters(params, base, 'tq', 'Find a system or release', {
+    filters(params, {...base}, 'tq', 'Find a system or release', {
       tarea: ['All areas', Object.fromEntries(data.areas.map(a => [a.id, a.title]))],
     }));
   if (q) base.tq = q;

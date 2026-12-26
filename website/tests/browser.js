@@ -75,6 +75,14 @@ async function run() {
   await visit('.row a');
   check(find('.result').textContent.includes('never repeats'), 'Missing detail');
   await visit('#timeline');
+  find('[name=tq]').value = 'bell';
+  find('[name=tarea]').value = 'harbour';
+  await visit('.filters button');
+  find('[name=tq]').value = '';
+  find('[name=tarea]').value = 'waterways';
+  await visit('.filters button');
+  check(!find('[name=tq]').value && find('.row'), 'Timeline kept a cleared search');
+  await visit('.filters a');
   await visit('a[href$="v%3A3.28"]');
   await visit('.release a[href$="sys=example.lantern"]');
   check(find('section').textContent.includes('crank') && !find('section').textContent.includes('wick'),
