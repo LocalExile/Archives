@@ -15,8 +15,17 @@
     <a class="brand" href="#tab=parity"><img src="candle.svg" width="18" height="28" alt="">LocalExile Archives</a>
     <nav aria-label="Primary">
       <a href="#tab=parity" id="parity">Parity</a>
+      <a href="#tab=timeline" id="timeline">Timeline</a>
+      <a href="#tab=stats" id="stats">Stats</a>
+      <a href="#tab=activity" id="activity">Activity</a>
+      <a href="#tab=overlaps" id="overlaps">Architecture</a>
+      <a href="#tab=code" id="code">Code</a>
       <a href="#tab=guide" id="guide">Guide</a>
     </nav>
+    <form id="find" role="search" aria-label="All Archives">
+      <input type="search" aria-label="Search Archives" placeholder="All Archives" maxlength="160">
+      <button>Search</button>
+    </form>
     <strong class="example">Example data</strong>
     <button type="button" id="theme">Switch theme</button>
   </header>
@@ -42,6 +51,14 @@
     <div id="statuses"></div>
     <p>Open a rule to see its source and any test evidence. Use <strong>Copy link</strong>
       to save its address, or <strong>Back</strong> to return to your previous view.</p>
+    <h2>Follow a change</h2>
+    <p>Try <a href="#tab=parity&amp;q=bell">searching for bell</a>. Compare the rules in
+      <a href="#tab=timeline">Timeline</a>, find a report in <a href="#tab=activity&amp;act=issues">Activity</a>
+      or follow a file from <a href="#tab=code">Code</a> to its dependencies in
+      <a href="#tab=overlaps">Architecture</a>. Only the current release counts toward parity.</p>
+    <p>Use <a href="#tab=stats&amp;item">Item Inspector</a> to match modifier lines and
+      <a href="#tab=stats">Stat Explorer</a> to see the evidence for each match.
+      A reference in code alone cannot confirm that a modifier works.</p>
   </template>
 </body>
 </html>

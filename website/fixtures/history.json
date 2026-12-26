@@ -1,0 +1,34 @@
+{
+  "commits": [
+    {
+      "sha": "aaaaaaa",
+      "date": "2025-02-13",
+      "subject": "Stop the gate light after the last boat",
+      "kind": "fix",
+      "systems": ["example.lantern"],
+      "files": ["Harbour/Gate.cs"]
+    },
+    {
+      "sha": "bbbbbbb",
+      "date": "2025-02-09",
+      "subject": "Check the last ferry before releasing the gate",
+      "kind": "feat",
+      "systems": [
+        "example.lantern",
+        "example.ferry"
+      ],
+      "files": [
+        "Harbour/Gate.cs",
+        "Waterways/Ferry.cs"
+      ]
+    },
+    {
+      "sha": "ccccccc",
+      "date": "2025-02-01",
+      "subject": "Add the fog bell timer",
+      "kind": "feat",
+      "systems": ["example.bell"],
+      "files": ["Harbour/Bell.cs"]
+    }
+  ]
+}

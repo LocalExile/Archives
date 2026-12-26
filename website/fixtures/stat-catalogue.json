@@ -1,0 +1,116 @@
+{
+  "pin": "3.29",
+  "fresh": true,
+  "lines": [
+    [
+      "+# to lantern range",
+      [101]
+    ],
+    [
+      "#% increased bell volume",
+      [102]
+    ],
+    [
+      "+# ferry seats",
+      [103]
+    ],
+    [
+      "+# to signal range",
+      [101]
+    ],
+    [
+      "+# to signal range",
+      [104]
+    ],
+    [
+      "+# to lantern range and ferry seats",
+      [
+        101,
+        103
+      ]
+    ],
+    [
+      "#% reduced fog delay",
+      [105]
+    ]
+  ],
+  "rows": [
+    {
+      "id": 101,
+      "key": "lantern_range",
+      "local": true,
+      "sources": {
+        "equipment": ["Keeper’s lamp"],
+        "craft": ["Ground glass lens"]
+      },
+      "lines": [
+        0,
+        3,
+        5
+      ],
+      "refs": 1,
+      "status": "implemented",
+      "review": {
+        "summary": "The gate uses the lamp’s range when it lights.",
+        "evidence": "Code review"
+      }
+    },
+    {
+      "id": 102,
+      "key": "bell_volume",
+      "local": false,
+      "sources": {
+        "equipment": ["Bronze clapper"]
+      },
+      "lines": [1],
+      "refs": 1,
+      "status": "references",
+      "change": "A reference appeared in the bell timer."
+    },
+    {
+      "id": 103,
+      "key": "ferry_seats",
+      "local": true,
+      "sources": {
+        "equipment": ["Folding bench"]
+      },
+      "lines": [
+        2,
+        5
+      ],
+      "refs": 1,
+      "status": "verified",
+      "review": {
+        "summary": "The passenger limit rose from six to eight with a two-seat bench.",
+        "evidence": "2025-02-12 · Boarding test"
+      },
+      "change": "A test confirmed the extra seats."
+    },
+    {
+      "id": 104,
+      "key": "signal_range",
+      "local": false,
+      "sources": {
+        "equipment": ["Beacon mirror"]
+      },
+      "lines": [4],
+      "refs": 2,
+      "status": "partial",
+      "review": {
+        "summary": "The lamp responds to the mirror, but the bell still uses its default range.",
+        "evidence": "Code review"
+      }
+    },
+    {
+      "id": 105,
+      "key": "fog_delay",
+      "local": false,
+      "sources": {
+        "craft": ["Waxed cord"]
+      },
+      "lines": [6],
+      "refs": 0,
+      "status": "unknown"
+    }
+  ]
+}

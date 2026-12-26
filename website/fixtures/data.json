@@ -4,12 +4,20 @@
   "headCommit": "0000000000000000000000000000000000000000",
   "statuses": ["missing", "partial", "differs", "done", "verified", "skip", "unassessed"],
   "majors": [
-    {"version": "3.29", "name": "Lantern Harbour", "date": "2025-02-01"}
+    {"version": "3.29", "name": "Lantern Harbour", "date": "2025-02-01"},
+    {"version": "3.28", "name": "The fog season", "date": "2024-11-01"},
+    {"version": "3.27", "name": "First light", "date": "2024-08-01"}
   ],
   "areas": [
     {"id": "harbour", "title": "Harbour", "scope": "Lights and bells signal when the harbour is safe to enter."},
     {"id": "waterways", "title": "Waterways", "scope": "Ferries connect the harbour to the islands."}
   ],
+  "recentChanges": {
+    "highlights": [
+      {"id": "example.lantern.close", "date": "2025-02-14", "name": "Gate lanterns", "summary": "The light went out in both gate tests."},
+      {"id": "example.bell.high", "date": "2025-02-13", "name": "Tide bells", "summary": "The second high-tide signal is missing."}
+    ]
+  },
   "systems": [
     {
       "prefix": "example.lantern",
@@ -18,13 +26,16 @@
       "summary": "A lantern marks the entrance to the harbour after dark.",
       "custom": false,
       "eras": [
-        {"id": "current", "title": "", "start": "3.29", "end": null, "kind": "core", "implicit": true, "upstreamUnassessed": false}
+        {"id": "manual", "title": "Hand lighting", "start": "3.27", "end": "3.28", "kind": "core", "implicit": false, "upstreamUnassessed": false},
+        {"id": "current", "title": "Automatic lighting", "start": "3.29", "end": null, "kind": "core", "implicit": false, "upstreamUnassessed": false}
       ],
       "entries": [
         {
           "id": "example.lantern.light",
           "_era": "current",
           "rule": "The lantern lights when the gate opens.",
+          "code": ["Harbour/Gate.cs"],
+          "history": [{"patch": "3.29", "change": "The gate switch replaced the keeper’s hand crank.", "source": "Gate duty circular"}],
           "source": "Harbour keeper’s handbook, Gate duty",
           "status": "done"
         },
@@ -32,9 +43,25 @@
           "id": "example.lantern.close",
           "_era": "current",
           "rule": "The lantern goes out when the gate closes.",
+          "code": ["Harbour/Gate.cs"],
           "source": "Harbour keeper’s handbook, Gate duty",
           "status": "verified",
           "evidence": "2025-02-14 · The keeper closed the gate twice. The light went out each time, even after a second boat arrived."
+        },
+        {
+          "id": "example.lantern.crank",
+          "_era": "manual",
+          "rule": "The keeper turns a crank to light the lantern.",
+          "source": "First light, keeper’s instructions",
+          "status": "done"
+        },
+        {
+          "id": "example.lantern.wick",
+          "_era": "manual",
+          "rule": "The wick needs trimming before each crossing.",
+          "source": "First light, keeper’s instructions",
+          "removed": "3.28",
+          "status": "partial"
         }
       ]
     },
@@ -45,13 +72,15 @@
       "summary": "The keeper sounds the bell to guide boats through the shallows.",
       "custom": false,
       "eras": [
-        {"id": "current", "title": "", "start": "3.29", "end": null, "kind": "core", "implicit": true, "upstreamUnassessed": false}
+        {"id": "current", "title": "Tide bells", "start": "3.28", "end": null, "kind": "core", "implicit": true, "upstreamUnassessed": false}
       ],
       "entries": [
         {
           "id": "example.bell.high",
           "_era": "current",
           "rule": "Two bells signal high tide.",
+          "note": "Only the first bell sounds. The second signal is lost when the timer resets.",
+          "code": ["Harbour/Bell.cs"],
           "source": "Harbour keeper’s handbook, Tides",
           "status": "differs"
         },
@@ -59,6 +88,9 @@
           "id": "example.bell.fog",
           "_era": "current",
           "rule": "In fog, the bell rings once a minute until the mist clears.",
+          "added": "3.29",
+          "note": "The first ring works, but the bell never repeats.",
+          "code": ["Harbour/Bell.cs"],
           "source": "Harbour keeper’s handbook, Tides",
           "status": "partial"
         }
@@ -78,6 +110,7 @@
           "id": "example.ferry.depart",
           "_era": "current",
           "rule": "The ferry leaves the pier when all six seats are full.",
+          "code": ["Waterways/Ferry.cs"],
           "source": "Island ferry timetable, Departures",
           "status": "done"
         },
@@ -85,6 +118,8 @@
           "id": "example.ferry.return",
           "_era": "current",
           "rule": "The last ferry waits for the lighthouse keeper.",
+          "note": "The departure check only counts seats. It cannot recognise the keeper.",
+          "code": ["Waterways/Ferry.cs"],
           "source": "Island ferry timetable, Return trips",
           "status": "missing"
         }

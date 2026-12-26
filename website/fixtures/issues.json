@@ -1,0 +1,30 @@
+{
+  "issues": [
+    {
+      "number": 17,
+      "title": "Only one bell sounds at high tide",
+      "excerpt": "The first signal clears the timer. A boat in the shallows can miss the turn.",
+      "updatedAt": "2025-02-13",
+      "systems": ["example.bell"],
+      "files": ["Harbour/Bell.cs"],
+      "linkedPrs": [
+        {
+          "pr": 32
+        }
+      ]
+    },
+    {
+      "number": 16,
+      "title": "Keeper stranded at the pier",
+      "excerpt": "The ferry leaves before the keeper boards if all six seats fill.",
+      "updatedAt": "2025-02-10",
+      "systems": ["example.ferry"],
+      "files": ["Waterways/Ferry.cs"],
+      "linkedPrs": [
+        {
+          "pr": 31
+        }
+      ]
+    }
+  ]
+}
