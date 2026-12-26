@@ -146,6 +146,9 @@ async function start() {
     ...s, entries: s.entries.filter(e =>
       e._era === 'current' && !e.pointer && Object.hasOwn(statuses, e.status)),
   }));
+  if (!data.majors.length || data.systems.some(s => !data.areas.some(a => a.id === s.area))) {
+    throw new Error('Example data is incomplete');
+  }
   areas.append(element('span', 'Game areas'));
   for (const {id, title} of [{id: '', title: 'All areas'}, ...data.areas]) {
     const rows = data.systems.filter(s => !id || s.area === id);

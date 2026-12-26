@@ -80,24 +80,35 @@ class WebsiteTests(unittest.TestCase):
         with self.assertRaises(OSError), preview(self.server.server_port):
             self.fail("A second preview shared the port")
 
-    def test_browser(self):
+    def open_browser(self, width):
         browser = os.environ.get("ARCHIVES_BROWSER") or shutil.which("google-chrome")
         if not browser:
             self.skipTest("Set ARCHIVES_BROWSER to your Chrome or Edge executable")
         profile = self.enterContext(TemporaryDirectory(dir=ROOT, prefix=".preview-profile-"))
+        return subprocess.run([
+            browser, "--headless", "--no-first-run", "--disable-background-networking",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+            f"--user-data-dir={profile}",
+            f"--window-size={width},800", "--virtual-time-budget=5000", "--dump-dom",
+            f"http://127.0.0.1:{self.server.server_port}/",
+        ], capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=True).stdout
+
+    def test_invalid_data_is_explained(self):
+        path = self.folder / "data.json"
+        example = json.loads(path.read_text(encoding="utf-8"))
+        unknown_area = {**example["systems"][0], "area": "unknown"}
+        for change in ({"majors": []}, {"systems": [unknown_area]}):
+            with self.subTest(change=list(change)):
+                path.write_text(json.dumps({**example, **change}), encoding="utf-8")
+                self.assertIn("Couldn’t load example data</h1>", self.open_browser(1280))
+
+    def test_browser(self):
         shutil.copyfile(ROOT / "tests/browser.js", self.folder / "browser.js")
         with (self.folder / "index.html").open("a", encoding="utf-8") as index:
             index.write('<script type="module" src="browser.js"></script>')
 
         for width in (390, 1280):
             with self.subTest(width=width):
-                result = subprocess.run([
-                    browser, "--headless", "--no-first-run", "--disable-background-networking",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-                    f"--user-data-dir={profile}",
-                    f"--window-size={width},800", "--virtual-time-budget=5000", "--dump-dom",
-                    f"http://127.0.0.1:{self.server.server_port}/",
-                ], capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=True)
-                outcome = re.search(r'<body[^>]* data-test="([^"]+)"', result.stdout)
+                outcome = re.search(r'<body[^>]* data-test="([^"]+)"', self.open_browser(width))
                 self.assertIsNotNone(outcome, "Browser checks did not finish")
                 self.assertEqual(outcome[1], "passed")
