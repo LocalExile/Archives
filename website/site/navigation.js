@@ -51,7 +51,7 @@ export function setupTheme() {
   }
 
   function apply() {
-    const dark = choice ? choice === 'dark' : system.matches;
+    const dark = choice === 'dark' || (choice !== 'light' && system.matches);
     root.dataset.theme = dark ? 'dark' : 'light';
     button.textContent = dark ? 'Light theme' : 'Dark theme';
   }

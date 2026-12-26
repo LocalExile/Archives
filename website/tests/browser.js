@@ -1,4 +1,6 @@
 // Loaded only in the test server's temporary copy of the site.
+import {setupTheme} from './navigation.js';
+
 const find = selector => document.querySelector(selector);
 function check(value, message) {
   if (!value) throw new Error(message);
@@ -53,6 +55,11 @@ async function run() {
   check(find('#statuses') && find('#guide[aria-current]'), 'Reading guide');
   await visit('#back');
   check(find('code').textContent === 'example.lantern.close', 'Return from guide');
+
+  localStorage.setItem('theme', 'unknown');
+  window.matchMedia = () => ({matches: true, addEventListener() {}});
+  setupTheme();
+  check(document.documentElement.dataset.theme === 'dark', 'Unknown saved theme overrode the system');
 }
 
 run().then(() => document.body.dataset.test = 'passed')
