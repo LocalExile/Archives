@@ -4,9 +4,9 @@ function check(value, message) {
   if (!value) throw new Error(message);
 }
 
-async function visit(selector) {
+async function visit(selector, clicks = 1) {
   const changed = new Promise(resolve => window.addEventListener('hashchange', resolve, {once: true}));
-  find(selector).click();
+  while (clicks--) find(selector).click();
   await changed;
   check(document.documentElement.scrollWidth <= innerWidth, 'Horizontal overflow at ' + location.hash);
 }
@@ -38,9 +38,18 @@ async function run() {
   check(document.activeElement === find('main'), 'Missing page focus');
   await visit('#back');
   check(document.activeElement === find(rule), 'Back did not restore the rule link');
+  // Leave through the header from a new position. Back must forget the earlier rule.
+  find('main').style.minHeight = '200vh';
+  scrollTo(0, 100);
+  const position = scrollY;
+  await visit('#guide');
+  check(position > 0 && scrollY === 0, 'Guide did not open at the top');
+  await visit('#back');
+  check(scrollY === position, 'Back did not restore the reading position');
+  check(document.activeElement === find('main'), 'Back restored an earlier rule link');
   await visit('a[href$="lantern.close"]');
   check(find('.result .verified') && find('main').textContent.includes('2025-02-14'), 'Test evidence');
-  await visit('#guide');
+  await visit('#guide', 2);
   check(find('#statuses') && find('#guide[aria-current]'), 'Reading guide');
   await visit('#back');
   check(find('code').textContent === 'example.lantern.close', 'Return from guide');

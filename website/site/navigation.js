@@ -10,10 +10,14 @@ export function navigate(render) {
     event.preventDefault();
     main.focus();
   };
-  main.addEventListener('click', event => {
+  document.addEventListener('click', event => {
     const link = event.target.closest('a');
-    if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    history.replaceState({...history.state, selected: link.hash, y: scrollY}, '');
+    if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    // Firefox clears this page's state when a link to it is clicked, which breaks Back.
+    if (link.href === location.href) return event.preventDefault();
+    // A page has no state until it renders. A quick second click must leave it that way.
+    if (!history.state) return;
+    history.replaceState({...history.state, selected: main.contains(link) && link.hash, y: scrollY}, '');
   });
 
   function show() {
