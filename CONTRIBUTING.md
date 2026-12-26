@@ -6,6 +6,12 @@ cases and list the checks you ran. Use English and scoped Conventional Commits s
 
 ## Test a change
 
+For the website, follow the [preview and browser checks](website/README.md#checks).
+Use only fictional examples. Keep deployment, feedback services and generated data
+outside the website source.
+
+### Catalogue
+
 With Python 3.12 in a virtual environment, run from the repository root
 
 ```sh

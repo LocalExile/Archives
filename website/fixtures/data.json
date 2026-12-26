@@ -1,0 +1,94 @@
+{
+  "current": "3.29",
+  "builtAt": "2025-02-15T12:00:00Z",
+  "headCommit": "0000000000000000000000000000000000000000",
+  "statuses": ["missing", "partial", "differs", "done", "verified", "skip", "unassessed"],
+  "majors": [
+    {"version": "3.29", "name": "Lantern Harbour", "date": "2025-02-01"}
+  ],
+  "areas": [
+    {"id": "harbour", "title": "Harbour", "scope": "Lights and bells signal when the harbour is safe to enter."},
+    {"id": "waterways", "title": "Waterways", "scope": "Ferries connect the harbour to the islands."}
+  ],
+  "systems": [
+    {
+      "prefix": "example.lantern",
+      "system": "Gate lanterns",
+      "area": "harbour",
+      "summary": "A lantern marks the entrance to the harbour after dark.",
+      "custom": false,
+      "eras": [
+        {"id": "current", "title": "", "start": "3.29", "end": null, "kind": "core", "implicit": true, "upstreamUnassessed": false}
+      ],
+      "entries": [
+        {
+          "id": "example.lantern.light",
+          "_era": "current",
+          "rule": "The lantern lights when the gate opens.",
+          "source": "Harbour keeper’s handbook, Gate duty",
+          "status": "done"
+        },
+        {
+          "id": "example.lantern.close",
+          "_era": "current",
+          "rule": "The lantern goes out when the gate closes.",
+          "source": "Harbour keeper’s handbook, Gate duty",
+          "status": "verified",
+          "evidence": "2025-02-14 · The keeper closed the gate twice. The light went out each time, even after a second boat arrived."
+        }
+      ]
+    },
+    {
+      "prefix": "example.bell",
+      "system": "Tide bells",
+      "area": "harbour",
+      "summary": "The keeper sounds the bell to guide boats through the shallows.",
+      "custom": false,
+      "eras": [
+        {"id": "current", "title": "", "start": "3.29", "end": null, "kind": "core", "implicit": true, "upstreamUnassessed": false}
+      ],
+      "entries": [
+        {
+          "id": "example.bell.high",
+          "_era": "current",
+          "rule": "Two bells signal high tide.",
+          "source": "Harbour keeper’s handbook, Tides",
+          "status": "differs"
+        },
+        {
+          "id": "example.bell.fog",
+          "_era": "current",
+          "rule": "In fog, the bell rings once a minute until the mist clears.",
+          "source": "Harbour keeper’s handbook, Tides",
+          "status": "partial"
+        }
+      ]
+    },
+    {
+      "prefix": "example.ferry",
+      "system": "Ferry crossings",
+      "area": "waterways",
+      "summary": "The island ferry runs between the two piers at high tide.",
+      "custom": false,
+      "eras": [
+        {"id": "current", "title": "", "start": "3.29", "end": null, "kind": "core", "implicit": true, "upstreamUnassessed": false}
+      ],
+      "entries": [
+        {
+          "id": "example.ferry.depart",
+          "_era": "current",
+          "rule": "The ferry leaves the pier when all six seats are full.",
+          "source": "Island ferry timetable, Departures",
+          "status": "done"
+        },
+        {
+          "id": "example.ferry.return",
+          "_era": "current",
+          "rule": "The last ferry waits for the lighthouse keeper.",
+          "source": "Island ferry timetable, Return trips",
+          "status": "missing"
+        }
+      ]
+    }
+  ]
+}
