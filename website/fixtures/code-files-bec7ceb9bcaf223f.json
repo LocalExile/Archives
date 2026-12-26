@@ -1,0 +1,20 @@
+{
+  "Waterways/Ferry.cs": {
+    "project": "Waterways",
+    "layer": "core",
+    "lines": 48,
+    "methods": [
+      {
+        "name": "CanDepart",
+        "line": 12
+      },
+      {
+        "name": "CountSeats",
+        "line": 33
+      }
+    ],
+    "callFiles": ["Harbour/Gate.cs"],
+    "stats": ["ferry_seats"],
+    "tests": ["BoardingTest"]
+  }
+}

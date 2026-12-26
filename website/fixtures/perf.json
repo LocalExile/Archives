@@ -1,0 +1,33 @@
+{
+  "metrics": [
+    {
+      "id": "tick.us",
+      "label": "Harbour tick",
+      "unit": "µs",
+      "about": "Time to update the harbour with six boats. Lower is faster."
+    }
+  ],
+  "points": [
+    {
+      "sha": "aaaaaaa",
+      "date": "2025-02-13",
+      "values": {
+        "tick.us": 42
+      }
+    },
+    {
+      "sha": "bbbbbbb",
+      "date": "2025-02-09",
+      "values": {
+        "tick.us": 47
+      }
+    },
+    {
+      "sha": "ccccccc",
+      "date": "2025-02-01",
+      "values": {
+        "tick.us": 45
+      }
+    }
+  ]
+}

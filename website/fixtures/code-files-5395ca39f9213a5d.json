@@ -1,0 +1,44 @@
+{
+  "Harbour/Gate.cs": {
+    "project": "Harbour",
+    "layer": "core",
+    "lines": 54,
+    "methods": [
+      {
+        "name": "OpenGate",
+        "line": 9
+      },
+      {
+        "name": "CloseGate",
+        "line": 32
+      }
+    ],
+    "callFiles": ["Harbour/Bell.cs"],
+    "stats": [
+      "lantern_range",
+      "signal_range"
+    ],
+    "tests": ["GateLightTest"]
+  },
+  "Harbour/Bell.cs": {
+    "project": "Harbour",
+    "layer": "core",
+    "lines": 39,
+    "methods": [
+      {
+        "name": "RingAtHighTide",
+        "line": 7
+      },
+      {
+        "name": "StartFogTimer",
+        "line": 23
+      }
+    ],
+    "callFiles": [],
+    "stats": [
+      "bell_volume",
+      "signal_range"
+    ],
+    "tests": []
+  }
+}

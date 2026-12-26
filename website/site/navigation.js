@@ -1,6 +1,13 @@
 const back = document.querySelector('#back');
 const main = document.querySelector('main');
 
+export function go(params) {
+  const hash = '#' + new URLSearchParams(params);
+  if (hash === location.hash) return;
+  history.replaceState({...history.state, selected: false, y: scrollY}, '');
+  location.hash = hash;
+}
+
 export function navigate(render) {
   // A link opened in a fresh tab must have a safe way back to the index.
   if (!history.state) history.replaceState({internal: false}, '');
@@ -17,26 +24,44 @@ export function navigate(render) {
     if (link.href === location.href) return event.preventDefault();
     // A page has no state until it renders. A quick second click must leave it that way.
     if (!history.state) return;
-    history.replaceState({...history.state, selected: main.contains(link) && link.hash, y: scrollY}, '');
+    // A finding and the rule list can link to the same record.
+    const selected = main.contains(link) && link.hash;
+    const occurrence = selected && [...main.querySelectorAll('a')].filter(a => a.hash === selected).indexOf(link);
+    history.replaceState({...history.state, selected, occurrence, y: scrollY}, '');
   });
 
-  function show() {
+  async function show(restore = false) {
     const params = new URLSearchParams(location.hash.slice(1));
-    const isHome = !['rule', 'area', 'sys', 'v'].some(key => params.has(key))
-      && (!params.has('tab') || params.get('tab') === 'parity');
-    back.hidden = isHome;
-    main.replaceChildren();
-    render(params);
-    document.title = main.querySelector('h1').textContent + ' · LocalExile Archives';
+    back.hidden = !params.size || (params.size === 1 && params.get('tab') === 'parity');
+    // A slow index request must never replace a newer page or steal its focus.
+    const view = document.createElement('div');
+    main.replaceChildren(view);
+    main.setAttribute('aria-busy', 'true');
+    try {
+      await render(params, view);
+    } catch {
+      const title = document.createElement('h1');
+      title.textContent = 'Couldn’t load example data';
+      const retry = document.createElement('button');
+      retry.textContent = 'Try again';
+      retry.onclick = () => show(true);
+      const help = document.createElement('p');
+      help.textContent = 'The files for this page are missing or incomplete. Other views may still work.';
+      view.replaceChildren(title, help, retry);
+    }
+    if (!view.isConnected) return;
+    main.removeAttribute('aria-busy');
+    document.title = view.querySelector('h1').textContent + ' · LocalExile Archives';
+    if (!restore) return;
+    const {selected, occurrence = 0, y} = history.state ?? {};
+    const previous = [...view.querySelectorAll('a')].filter(a => a.hash === selected)[occurrence];
+    (previous ?? main).focus({preventScroll: true});
+    window.scrollTo(0, y ?? 0);
   }
 
   window.addEventListener('hashchange', () => {
     if (!history.state) history.replaceState({internal: true}, '');
-    show();
-    const {selected, y} = history.state;
-    const previous = [...main.querySelectorAll('a')].find(a => a.hash === selected);
-    (previous ?? main).focus({preventScroll: true});
-    window.scrollTo(0, y ?? 0);
+    show(true);
   });
   show();
 }

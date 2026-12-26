@@ -11,14 +11,23 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = (
-    "index.html", "style.css", "app.js", "navigation.js", "candle.svg",
+    "index.html", "style.css", "app.js", "navigation.js", "ui.js", "candle.svg",
+    "contributors.js", "stats.js", "stats.html", "legacy-stats.js",
     "fonts/literata-latin-wght-normal.woff2", "fonts/literata-latin-wght-italic.woff2",
     "fonts/OFL.txt",
+)
+FIXTURES = (
+    "data.json", "stat-catalogue.json", "history.json", "prs.json", "issues.json",
+    "perf.json", "code-index.json", "code-files-5395ca39f9213a5d.json",
+    "code-files-bec7ceb9bcaf223f.json",
 )
 
 
 class PreviewHandler(SimpleHTTPRequestHandler):
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript"}
+
+    def translate_path(self, path):
+        return super().translate_path("/stats.html" if path.partition("?")[0] == "/stats" else path)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
@@ -37,7 +46,7 @@ class PreviewServer(ThreadingHTTPServer):
 def preview(port=0):
     with TemporaryDirectory(prefix=".preview-", dir=ROOT) as folder:
         files = {name: ROOT / "site" / name for name in ASSETS}
-        files["data.json"] = ROOT / "fixtures/data.json"
+        files.update({name: ROOT / "fixtures" / name for name in FIXTURES})
         for name, source in files.items():
             if source.resolve(strict=True) != source or not source.is_file():
                 raise ValueError(f"Expected a regular preview file for {name}")
