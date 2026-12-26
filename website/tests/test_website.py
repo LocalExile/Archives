@@ -76,6 +76,10 @@ class WebsiteTests(unittest.TestCase):
             self.assertEqual(response.status, 404)
             response.read()
 
+    def test_busy_port_is_refused(self):
+        with self.assertRaises(OSError), preview(self.server.server_port):
+            self.fail("A second preview shared the port")
+
     def test_browser(self):
         browser = os.environ.get("ARCHIVES_BROWSER") or shutil.which("google-chrome")
         if not browser:

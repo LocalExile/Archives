@@ -1,5 +1,6 @@
 """Serve the Archives example site on this computer only."""
 
+import os
 from contextlib import contextmanager
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +28,11 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         self.send_error(404)
 
 
+class PreviewServer(ThreadingHTTPServer):
+    # Windows would let a second preview share the port while the first keeps answering.
+    allow_reuse_address = os.name != "nt"
+
+
 @contextmanager
 def preview(port=0):
     with TemporaryDirectory(prefix=".preview-", dir=ROOT) as folder:
@@ -40,7 +46,7 @@ def preview(port=0):
             copyfile(source, target)
 
         handler = partial(PreviewHandler, directory=folder)
-        with ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
+        with PreviewServer(("127.0.0.1", port), handler) as server:
             yield server, Path(folder)
 
 
