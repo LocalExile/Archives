@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedUtc": "2026-12-29T18:51:26Z",
+  "generatedUtc": "2026-12-30T00:40:56Z",
   "mods": [
     {
       "repository": "marshmellion/EXile-Mods-Repository",
@@ -83,7 +83,7 @@
       "sha256": "782afc22244a375c456c6b2a7773d91e22d3e26ce6005193474b7bc32429a065",
       "publishedUtc": "2026-12-14T06:14:34Z",
       "zipBytes": 12668,
-      "downloadCount": 84,
+      "downloadCount": 85,
       "notes": "Namesmith 2.0.0: Gives rare drops and rare monsters rich thematic generated names (customizable in names.json) and lets you custom-name any item on your cursor with /rename. Works on official LocalExile main (0.8.0-beta+).\n\nInstall it with Waypoint's Browse panel, or extract `namesmith-2.0.0.zip` into `Mods/Binaries/namesmith/` of your LocalExile."
     },
     {
@@ -287,7 +287,7 @@
       "sha256": "c66df1301a60e7f8f158e0517d297dfb8ece78683ccd15688e06eba3ccd6d4ea",
       "publishedUtc": "2026-12-22T11:52:47Z",
       "zipBytes": 7496,
-      "downloadCount": 128,
+      "downloadCount": 129,
       "notes": "First community release of **Extra Backpack**, originally by **zj1022**. Maintained by zj1022 after [the LocalExile-Mods migration](https://github.com/LocalExile/LocalExile-Mods/issues/232). Gameplay code, mod ID and settings are unchanged. Includes English text and Simplified Chinese and Russian translation resources for Waypoint.\n\nTested on LocalExile 0.9.1-beta with the 3.29.3d client. Checked the 4x5 grid, item transfer, withdrawal after disabling, area change and cold restart.\n\nInstall **backpack-1.2.3.zip** via Waypoint or follow the [migration instructions](https://github.com/zj1022/LocalExile-Community-Mods#install-or-switch-from-the-official-releases)."
     },
     {
@@ -322,7 +322,7 @@
       "sha256": "fa2796564dd17f64e153af41fa4dd2bc692d8d6dfa5cc4188793585ff70ef38d",
       "publishedUtc": "2026-12-22T11:52:50Z",
       "zipBytes": 8305,
-      "downloadCount": 67,
+      "downloadCount": 69,
       "notes": "First community release of **Currency Loot**, originally by **zj1022**. Maintained by zj1022 after [the LocalExile-Mods migration](https://github.com/LocalExile/LocalExile-Mods/issues/232). Gameplay code, mod ID and settings are unchanged. Includes English text and Simplified Chinese and Russian translation resources for Waypoint.\n\nTested on LocalExile 0.9.1-beta with the 3.29.3d client. Checked eligible and under-level kills, invalid currency filtering and pickup of the configured bonus.\n\nInstall **currencyloot-1.2.3.zip** via Waypoint or follow the [migration instructions](https://github.com/zj1022/LocalExile-Community-Mods#install-or-switch-from-the-official-releases)."
     },
     {
@@ -356,7 +356,7 @@
       "sha256": "59116de1c4940c892f12827604a36cb1f1183f41920be8bd20c2c83ebe57fa82",
       "publishedUtc": "2026-12-22T11:52:52Z",
       "zipBytes": 8477,
-      "downloadCount": 51,
+      "downloadCount": 52,
       "notes": "First community release of **Map Drop**, originally by **zj1022**. Maintained by zj1022 after [the LocalExile-Mods migration](https://github.com/LocalExile/LocalExile-Mods/issues/232). Gameplay code, mod ID and settings are unchanged. Includes English text and Simplified Chinese and Russian translation resources for Waypoint.\n\nTested on LocalExile 0.9.1-beta with the 3.29.3d client. Checked an early campaign exclusion, an Act 8 Tier 1 drop and a Tier 5 drop in an actual Tier 5 map.\n\nInstall **mapdrop-1.2.3.zip** via Waypoint or follow the [migration instructions](https://github.com/zj1022/LocalExile-Community-Mods#install-or-switch-from-the-official-releases)."
     },
     {
@@ -387,7 +387,7 @@
       "sha256": "6995dad32e384d1498a64b825f5f0f7b43c08083451c6c427bed8cb6887d8228",
       "publishedUtc": "2026-12-22T11:52:55Z",
       "zipBytes": 20357,
-      "downloadCount": 58,
+      "downloadCount": 60,
       "notes": "First community release of **Socket Control**, originally by **mingyue8621**. Maintained by zj1022 after [the LocalExile-Mods migration](https://github.com/LocalExile/LocalExile-Mods/issues/232). Gameplay code, mod ID and settings are unchanged. Includes English text and Simplified Chinese and Russian translation resources for Waypoint.\n\nTested on LocalExile 0.9.1-beta with the 3.29.3d client. Checked six white linked sockets on eligible body armour in the monster drop pipeline, with an injected test base and a disabled control.\n\nInstall **sockets-1.0.6.zip** via Waypoint or follow the [migration instructions](https://github.com/zj1022/LocalExile-Community-Mods#install-or-switch-from-the-official-releases)."
     },
     {
@@ -419,7 +419,7 @@
       "sha256": "3f6a0d6b9d88c6d453a10f47fa8420317964b5a499aa929c951bf9f19537a36d",
       "publishedUtc": "2026-12-24T20:52:41Z",
       "zipBytes": 400576,
-      "downloadCount": 96,
+      "downloadCount": 97,
       "notes": "Marks Affliction Relics as compatible with LocalExile 0.10.0-beta. The mod's code is the same as in 1.0.6.\n\nChecked: it compiles against 0.10.0-beta and loads in game without errors.\n\nWorks with LocalExile 0.7.3-beta, 0.8.0-beta, 0.9.0-beta, 0.9.1-beta and 0.10.0-beta. Server only. Install it with Waypoint."
     },
     {
@@ -483,7 +483,7 @@
       "sha256": "a342e39b53d53facf8b91da7e0ed3384ae36c112b683d3a901808125fa322a95",
       "publishedUtc": "2026-12-26T15:12:39Z",
       "zipBytes": 10013,
-      "downloadCount": 21,
+      "downloadCount": 22,
       "notes": "## Vaal Gem Max v2.0.0\n\n### Concept & Mechanics Redesign\nStarting in **v2.0.0**, Vaal Gem Max shifts from forcing absolute `21 / 23%` values to applying **guaranteed incremental corruption upgrades** on top of the Skill Gem's current state:\n- **Guarantee +1 Level (`forceLevel21`):** Increases the corrupted gem's level by `+1` up to `MaxLevel + 1` (e.g., Level 20 → 21, Level 15 → 16, Empower Level 3 → 4, Awakened Level 4 → 5, Greater Level 3 -> 4).\n- **Guarantee +3% Quality (`forceQuality23`):** Increases the corrupted gem's quality by `+3%` up to `23%` on gems that support quality (e.g., 20% → 23%, 0% → 3%).\n- **Convert to Vaal Variant (`forceVaalVariant`):** Converts supported gems into their matching creatable Vaal variant while preserving transfigured variant matching and accurate experience scaling.\n\n### Backward Compatibility & Improvements\n- **Preserved Settings Keys:** `forceLevel21` and `forceQuality23` keep their existing JSON keys so current `data/mods/vaalgemmax.json` configurations continue working seamlessly without manual migration.\n- **Updated Bilingual Chat & UI Labels:** Updated English (`/vgm_lvl`, `/vgm_qual`) and Simplified Chinese (`+3% 品质`) status/toggle labels and settings descriptions to reflect the incremental mechanics.\n- **Subscriber & Catalog Safety:** Preserves unrelated item metadata from other `CurrencyCrafted` subscribers and enforces local loopback checks on settings commands.\n\n### Installation\n- **Waypoint:** Search for **Vaal Gem Max** in **Browse Mods** and install/update to `2.0.0`.\n- **Manual:** Download `vaalgemmax-2.0.0.zip` below and extract its contents directly into `mods/Binaries/vaalgemmax/` inside your LocalExile server directory.\n\nSee [mods/vaalgemmax/README.md](https://github.com/FeLiXp90/localexile-mods/blob/main/mods/vaalgemmax/README.md)  for full features, chat commands, and settings."
     },
     {
@@ -514,7 +514,7 @@
       "sha256": "c557b54ead7a9397250ce06bc9f4d5985a57ef042a80a14f24c27c72319740c7",
       "publishedUtc": "2026-12-25T06:42:14Z",
       "zipBytes": 5423,
-      "downloadCount": 66,
+      "downloadCount": 67,
       "notes": "Bigger Stacks 1.0.3: Raises per-cell stack limits in the player inventory and normal stash tabs for ordinary stackable item types.\n\nInstall it with Waypoint's Browse panel, or extract `biggerstacks-1.0.3.zip` into `Mods/Binaries/biggerstacks/` of your LocalExile.\n\nBuilt against LocalExile `v0.10.0-beta` ([48530ee9](https://github.com/LocalExile/LocalExile/commit/48530ee95e0acfa4358395f6f354f81038ebcb36)): it works with that version and later ones until what it uses changes."
     },
     {
@@ -546,7 +546,7 @@
       "sha256": "9b5aff5171bd19f6d20df87698b2305945683d0c90a6c7d1a4b1e3c3f45d416f",
       "publishedUtc": "2026-12-25T06:42:17Z",
       "zipBytes": 10130,
-      "downloadCount": 55,
+      "downloadCount": 56,
       "notes": "Passive Multiplier 1.0.3: Separate multipliers for every passive point source: the passive skill tree, ascendancy, the Atlas tree, Wildwood ascendancy and the Genesis Tree.\n\nInstall it with Waypoint's Browse panel, or extract `passivemultiplier-1.0.3.zip` into `Mods/Binaries/passivemultiplier/` of your LocalExile.\n\nBuilt against LocalExile `v0.10.0-beta` ([48530ee9](https://github.com/LocalExile/LocalExile/commit/48530ee95e0acfa4358395f6f354f81038ebcb36)): it works with that version and later ones until what it uses changes."
     },
     {
@@ -639,7 +639,7 @@
       "sha256": "3ff65a637eda61a449ae0b50b1d36222fabcb3455de428c122216e9142eb284c",
       "publishedUtc": "2026-12-27T05:54:50Z",
       "zipBytes": 27881,
-      "downloadCount": 21,
+      "downloadCount": 22,
       "notes": "## 体验优化作弊版 (QoL Cheats) 1.0.1\n\n- **变更 / Changed**: 转为纯服务端脚本模组（移除 LECE `rawAccess` 客户端插件），以满足 `LocalExile/Archives` 社区模组目录自动收录要求。\n- **变更 / Changed**: 默认开启“灌注时不腐化技能石”（`gemImbue.keepUncorrupted = true`），未腐化技能石可直接右键或按住 `Shift` 无限次刷新灌注词条。\n- **新增 / Added**: 新增 `/qolcheats reroll [红|绿|蓝]` 聊天指令，支持对鼠标拿起的**已腐化 / 21 级**技能石消耗硬币覆盖刷新灌注词条。\n\n---\nInstall via **Waypoint → Browse → Community mods**, or extract `qolcheats-1.0.1.zip` into `Mods/Binaries/qolcheats/`."
     },
     {
@@ -669,7 +669,7 @@
       "sha256": "48a335ed6e001324b8256b6349470b075417717291dc878bd4570eb52c47ffd2",
       "publishedUtc": "2026-12-25T03:26:44Z",
       "zipBytes": 19978,
-      "downloadCount": 41,
+      "downloadCount": 42,
       "notes": "## 传奇收集追踪 (Unique Collection Tracker) 1.1.0\n\n- **新增联动支持**：暴露只读拥有判定接口（`localexile.uniquetracker.checkOwned`），支持与 **Server Drop Filter（服务端掉落过滤）** 联动拦截已拥有的传奇装备，并自动保护不在传奇仓库页布局中的特殊传奇；在 Waypoint「兼容性 → 可选与推荐」中双向关联 `dropfilter`。\n- **新增传奇仓库增强开关（默认关闭）**：\n  - **取出不减原件（复制取出）**：从传奇仓库页左键拿起或 Ctrl+左键快速取出时生成复制品，不减少仓库原件。\n  - **存入自动鉴定并满 Roll**：存入传奇仓库页的传奇装备自动鉴定并将显式/隐式词缀与护甲基底防御拉至最优满 Roll（含已腐化传奇，复用 `/item_max` 同款选型保护与负面最低值规则）。\n- **新增指令 `/uniques maxroll`**：一键将传奇仓库页内所有已存入的传奇装备自动鉴定并刷至满 Roll。\n\n---\n\n- **Companion integration**: Exposed a read-only ownership bridge (`localexile.uniquetracker.checkOwned`) for **Server Drop Filter** to suppress already-owned unique drops while keeping untracked uniques safe; added mutual `recommended` metadata for `dropfilter`.\n- **Unique Stash Enhancements (off by default)**:\n  - **Infinite withdraw (copy on take)**: Left-clicking or Ctrl+clicking out of the Unique Stash Tab copies the item to your cursor/inventory without removing the original.\n  - **Auto-identify & max-roll on deposit**: Uniques placed into the Unique Stash Tab are automatically identified and rolled to optimal values (including corrupted uniques, preserving selector stats and rolling lower-is-better stats to their minimum).\n- **New command `/uniques maxroll`**: Auto-identifies and max-rolls all existing uniques in your Unique Stash Tab(s)."
     },
     {
@@ -701,7 +701,7 @@
       "sha256": "88af6455fb390fdf06f76d392d9d5830edb076be5b328edfe59835e01dc42421",
       "publishedUtc": "2026-12-25T00:54:16Z",
       "zipBytes": 5526,
-      "downloadCount": 84,
+      "downloadCount": 85,
       "notes": "Now in its own home. Same mod and same zip as the official LocalExile-Mods release.\n\nInstall it from Waypoint: Mods, Browse, Community mods. If you have the official version, uninstall that one first. Your settings are kept."
     },
     {
@@ -738,7 +738,7 @@
       "sha256": "5a6f4c5b3d8493779767655caefc8cb5af5179d6c6be17cd1e97aadea5c2567f",
       "publishedUtc": "2026-12-25T00:53:58Z",
       "zipBytes": 3044,
-      "downloadCount": 40,
+      "downloadCount": 41,
       "notes": "Now in its own home. Same mod and same zip as the official LocalExile-Mods release.\n\nInstall it from Waypoint: Mods, Browse, Community mods. If you have the official version, uninstall that one first. Your settings are kept."
     },
     {
@@ -845,7 +845,7 @@
       "sha256": "11adcf0ffd71c3a65ebe165d8eae24aa35f9de6519cca5ca0113f950f66eef54",
       "publishedUtc": "2026-12-27T05:19:38Z",
       "zipBytes": 12270,
-      "downloadCount": 32,
+      "downloadCount": 33,
       "notes": "Zoom 1.3.1: A wider view in normal play: the camera stands further back, and /zoom sets how far.\n\nInstall it with Waypoint's Browse panel, or extract `zoom-1.3.1.zip` into `Mods/Binaries/zoom/` of your LocalExile.\n\nBuilt against LocalExile `v0.10.0-beta` ([48530ee9](https://github.com/LocalExile/LocalExile/commit/48530ee95e0acfa4358395f6f354f81038ebcb36)): it works with that version and later ones until what it uses changes."
     }
   ],
@@ -954,7 +954,7 @@
       "sha256": "bf4b84850e96290eeeba94cd99f3f0213b518fb32d1d602f3d3bb8dbb1085ead",
       "publishedUtc": "2026-12-14T06:14:21Z",
       "zipBytes": 614678,
-      "downloadCount": 170,
+      "downloadCount": 171,
       "notes": "Cosmetic Drops 2.0.0: Turns microtransactions and hideouts into target-farmable drops (Sealed Cosmetics & Cosmetic Caches) across bosses, league content, and map tilesets with configurable copy counts and /cosmetics tracking. Works on official LocalExile main (0.8.0-beta+) with LECE.\n\nInstall it with Waypoint's Browse panel, or extract `cosmeticdrops-2.0.0.zip` into `Mods/Binaries/cosmeticdrops/` of your LocalExile.",
       "nativeClient": {
         "required": false,
@@ -1109,7 +1109,7 @@
       "sha256": "90bb6fc21a5a4bfaa5465d3b17d79d77e8b8b567d66d8e1e3d7bae1847e11bea",
       "publishedUtc": "2026-12-17T02:09:30Z",
       "zipBytes": 270865,
-      "downloadCount": 292,
+      "downloadCount": 293,
       "notes": "Quality of Life 2.0.5: All-in-one Quality of Life suite for mapping, looting, stash organisation, mass identifying, currency price popups, and 65,000 stack sizes, with optional native LECE in-game panels.\n\nInstall it with Waypoint's Browse panel, or extract `qol-2.0.5.zip` into `Mods/Binaries/qol/` of your LocalExile.\n\n## Changelog\n\n- Added stack merging to the Loot vacuum button (`BringLoot`, configurable via `loot.mergeStacks`, on by default): separate stacks of compatible currencies, scrolls, fragments, cards, shards, and gold merge into combined stacks at your feet.\n- Added the shared neon bunny / golden door Waypoint mod icon (`icon.png`).",
       "nativeClient": {
         "required": false,
@@ -1194,7 +1194,7 @@
       "sha256": "b608a48ce3ad426a979ef9e645b4df78f476b86324087e4d403fc5f67fe61077",
       "publishedUtc": "2026-12-20T14:56:56Z",
       "zipBytes": 5894074,
-      "downloadCount": 306,
+      "downloadCount": 307,
       "notes": "A small release: the MapHack moved out of LE.trade into its own mod.\n\n### Changed\n- **The MapHack (F9) is no longer part of LE.trade.** It lives on, with more features, in the new **Filthy Cheater Mod**:\n  map icons, auto flasks and skills, life bars, a DPS meter and run info, all in one menu.\n  Install it in Waypoint: Mods -> Browse -> repository `github.com/Woofeddd/filthy-cheater-mod`.\n  LE.trade itself stays a trade mod: market, price check (Ctrl+D) and price menu (F8) are unchanged.\n\n### Not changed\n- No changes to prices, the market or the server since 0.4.10.\n\n**Back up your LocalExile folder before updating.** LE.trade still targets LocalExile 0.9.1-beta.\n\nInstall or update in Waypoint: Mods -> Browse -> repository `github.com/Woofeddd/LE-Trade`, or click Update if you have it.",
       "nativeClient": {
         "required": false,
@@ -1235,7 +1235,7 @@
       "sha256": "09e08661ab9ad88842ae1109f33cfd1dc0e52b8412606538c8d0ea1a837fabba",
       "publishedUtc": "2026-12-22T08:12:59Z",
       "zipBytes": 181945,
-      "downloadCount": 62,
+      "downloadCount": 63,
       "notes": "Spectre Manager 0.1.6: Remembers every spectre you raise, corpse-item spectres included, and lets you summon corpses with /spectres or manage your spectres from a window (Alt+L, needs LECE).\n\nInstall it with Waypoint's Browse panel, or extract `spectremanager-0.1.6.zip` into `Mods/Binaries/spectremanager/` of your LocalExile.\n\nBuilt against LocalExile `v0.9.1-beta` ([4069a1d2](https://github.com/LocalExile/LocalExile/commit/4069a1d2c9633117458759676ef5ed8f7b8a3d65)) and LECE SDK `1.6.11` (repackaged from the matching `LocalExile/LocalExile-Mods` `spectremanager-v0.1.6` release).",
       "nativeClient": {
         "required": false,
@@ -1352,7 +1352,7 @@
       "sha256": "bf04f7deedacdcd34f168b666cf857f62a8109a7c83476d6d35399f47c3f7ff7",
       "publishedUtc": "2026-12-23T10:09:41Z",
       "zipBytes": 96853,
-      "downloadCount": 81,
+      "downloadCount": 83,
       "notes": "**New: QOL XP**\n\n- Choose how much experience you get, from 0 to 1000%. Your gems have their own setting.\n- You can turn off the experience you lose when you die.\n\n**New: QOL Vacuum**\n\n- Picks up the gold and currency around you, and divination cards, scarabs and fragments if you want.\n- Choose how far it reaches, and the items it should never pick up.\n- Based on Currency Aura by EveryDayEngineering.\n\nType `/qolmod` in game to open the page. Every mod is off until you turn it on, and your settings are kept.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
       "nativeClient": {
         "required": false,
@@ -1511,7 +1511,7 @@
       "sha256": "cf3c9e531659094f0aff451f2ab501dc1e984546bc155d3743546600ce72d4e3",
       "publishedUtc": "2026-12-22T10:42:24Z",
       "zipBytes": 180631,
-      "downloadCount": 190,
+      "downloadCount": 194,
       "notes": "Skip Campaign 1.2.4: Adds an opt-in Skip Campaign toggle to character creation (with LECE) and /skipcampaign fallback so eligible characters start directly in Karui Shores with campaign quest flags, Pantheon gods, Lilly Roth unlocks, passive and refund books, Kitava penalties, waypoints, refund points, and ascendancy trials applied.\n\nInstall it with Waypoint's Browse panel, or extract `skip-campaign-1.2.4.zip` into `Mods/Binaries/skip-campaign/` of your LocalExile.\n\nCompatible LocalExile versions: 0.7.3-beta, 0.8.0-beta, 0.9.0-beta, 0.9.1-beta.",
       "nativeClient": {
         "required": false,
@@ -1889,7 +1889,7 @@
       "sha256": "0545806c23ce7e33ac6029980301fd517926b3b48fb94645fa8757e06f9e7d66",
       "publishedUtc": "2026-12-28T17:50:51Z",
       "zipBytes": 13018080,
-      "downloadCount": 81,
+      "downloadCount": 85,
       "notes": "## Mercenary Warrant in-game Market crash fix\n\n- Fixed a native Path of Exile `3.29.3d` client crash (`0xC0000005` at `exe_rva=0x248000F`, null `Words*` dereference at `+0x30`) when searching for **Mercenary Warrants** in the in-game Trade Market panel.\n- `SpecItems.BuildMercenaryWarrant` now rolls wire-valid Wordlist 13/14 name hashes, `MercenaryFlavourText` hashes, and skills/supports via LocalExile's `MercenaryTables.RollIdentity` using a deterministic per-listing seed, and validates all spec-supplied hashes with hard non-zero guards. Existing Mercenary Warrant listings in `le-trade.db` are automatically healed without wiping your market database.\n- `MerchantShops.Describe` now preserves `firstNameHash`, `secondNameHash`, `flavourHash`, and `skillHashes` when players list their own Mercenary Warrants in a Merchant Tab.\n- Removed the unfinished empty-skill `Bladereach` (`Crit1HShadowSpectral`) build from `mercenary.json` (`65 → 64` playable builds) and guarded generation/building against unfinished builds.\n\n## Updating\n\nUpdate **LE.trade Plus** in Waypoint, restart the game and reload any open trade pages. Keep the original LE.trade Bridge disabled. Existing market data and Mirror Shop locks stay in place.\n\n## Compatibility\n\n- LocalExile `0.10.0-beta` with game client `3.29.3c` or `3.29.3d`\n- Optional LECE `>=1.9.0 <2.0.0` for the in-game toolbar and overlays\n\n## Download verification\n\n`le-trade-plus-0.6.7.zip` has SHA-256 `0545806c23ce7e33ac6029980301fd517926b3b48fb94645fa8757e06f9e7d66`.",
       "nativeClient": {
         "required": false,
@@ -1934,7 +1934,7 @@
       "sha256": "91ca6ea4500378d70d6e1a29bb0a71f4878884f615a26e55af4c1b25e7f728de",
       "publishedUtc": "2026-12-27T04:07:26Z",
       "zipBytes": 596696,
-      "downloadCount": 17,
+      "downloadCount": 18,
       "notes": "Prestige 0.3.4: Retire your exile with Navali, earn a permanent bonus or gold, and begin another life with your waypoints and Book of Lives.\n\nInstall it with Waypoint's Browse panel, or extract `prestige-0.3.4.zip` into `Mods/Binaries/prestige/` of your LocalExile.\nThen restart the servers: the leagues and world data it brings are read when they start.\n\nBuilt against LocalExile `v0.10.0-beta` ([48530ee9](https://github.com/LocalExile/LocalExile/commit/48530ee95e0acfa4358395f6f354f81038ebcb36)): it works with that version and later ones until what it uses changes.",
       "nativeClient": {
         "required": false,
@@ -2011,7 +2011,7 @@
       "sha256": "c1162ae68806b741d33320f4a865c66211cae459ad8cc903c098a4a1188706f7",
       "publishedUtc": "2026-12-27T09:41:02Z",
       "zipBytes": 25492,
-      "downloadCount": 53,
+      "downloadCount": 55,
       "notes": "First public release, for LocalExile 0.10.0-beta.\n\n- Currency, shards, essences, splinters, fossils, oils, scarabs, map fragments, invitations and divination cards go to your stash when you pick them up.\n- Optional icon and count list at the side of the screen (needs LECE 1.6.0 or later, client 3.29.3c or 3.29.3d).\n- Settings page in English and Chinese.\n\nUsed in real play on 0.10.0-beta; please report problems in Issues. Items collected by Pet Loot stay in the inventory unless you install the changed Pet Loot script from this repository (see the README).\n\n捡到的通货、碎片和命运卡直接进仓库，画面旁显示图标和数量（需要 LECE）。已在 0.10.0-beta 的真实游戏中使用过，有问题请提 Issue。宠物捡的东西默认留在背包，处理办法见 README。",
       "nativeClient": {
         "required": false,
@@ -2048,7 +2048,7 @@
       "sha256": "9e7a425b4bb8df4ebb10a2f8f1c8625f1810a787514920c6db0d81781e5152ea",
       "publishedUtc": "2026-12-28T06:47:40Z",
       "zipBytes": 2009,
-      "downloadCount": 19,
+      "downloadCount": 20,
       "notes": "**Steam 3.29.3d · LECE 1.9.0 · Waypoint 0.27.1**\n\n從 Waypoint 安裝並啟用模組，在遊戲語言選單選擇「繁體中文」（法國國旗）後重新啟動。停用前請切回 English。已實測介面和技能說明。\n\nEnable the mod in Waypoint and select 繁體中文 in the French language slot. Restart the client when prompted. Switch to English before removing the mod. The only override is `Data/Languages.dat`. No client DLL, fonts or translations are bundled.\n\nFor manual installation, extract `traditional-chinese-0.1.0.zip` and choose **Mods → ⋮ → Install from folder…** in Waypoint.",
       "nativeClient": {
         "required": true,
@@ -2085,7 +2085,7 @@
       "sha256": "f894df57db56af70e891a9b3df9de3f6463f7b6b160e60e2faba3d0cb5f2e447",
       "publishedUtc": "2026-12-29T17:31:33Z",
       "zipBytes": 198602,
-      "downloadCount": 3,
+      "downloadCount": 5,
       "notes": "## Character Model Switcher v1.0.2\n\n### Fixed\n- **In-game Pause Menu → Mods dropdown now switches character models reliably under self-contained LECE hosts.**\n  - Under self-contained `nativemods-host/`, `hostfxr`'s `IsolatedComponentLoadContext` loads a separate `System.Text.Json.dll` from `AssemblyLoadContext.Default`, causing `[JsonPropertyName(\"model\")]` attribute reflection on client mod settings to miss.\n  - Renamed `CharacterModelSwitcherClientSettings.CharacterModel` to `Model` so CLR/camelCase matching aligns with `\"model\"`, and read `\"model\"` directly from `ctx.Settings.GetRawValues()` in `OnSettingsChanged()` with fallback to `Load<T>()`.\n\n### Package Details\n- **SHA-256:** `f894df57db56af70e891a9b3df9de3f6463f7b6b160e60e2faba3d0cb5f2e447`\n- **Compatibility:** IL-only assemblies, `\"rawAccess\": false` (Community Discovery eligible), `serverHalf.minVersion` remains `1.0.0`.",
       "nativeClient": {
         "required": false,
